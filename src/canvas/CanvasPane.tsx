@@ -1,5 +1,5 @@
 import { memo, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, ArrowUpRight, Bold, ChevronDown, Circle, Code, Copy, Diamond, Ellipsis, Eraser, Frame, Hand, ImageDown, Link2, Lock, Map as MapIcon, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, RotateCw, Slash, Square, StickyNote, Trash, Type, Undo2, LockOpen } from 'lucide-react';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, ArrowUpRight, Bold, ChevronDown, Circle, Code, Copy, Diamond, Ellipsis, Eraser, Frame, Hand, ImageDown, Link2, Lock, Map as MapIcon, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, RotateCw, Sigma, Slash, Square, StickyNote, Trash, Type, Undo2, LockOpen } from 'lucide-react';
 import type { El, FillMode, LineEl, ShapeEl } from '../../shared/types.ts';
 import { SHAPES } from '../diagram/parse.ts';
 import { download } from '../lib/download.ts';
@@ -13,14 +13,18 @@ import { ink, PAPER, PICK } from './colors.ts';
 import type { Engine, Tool } from './engine.ts';
 import { toPng, toSvg } from './export.ts';
 import { addImages, InsertMenu } from './InsertMenu.tsx';
-import { fsOf, labelBox, lineLabelBox } from './picture.ts';
+import { looksLikeMaths } from '../math/words.ts';
+import { CanvasMath } from './CanvasMath.tsx';
+import { fsOf, isFormula, labelBox, lineLabelBox } from './picture.ts';
 import { fontOf, LINE } from './text.ts';
 import { boxOf, middle } from './turn.ts';
 /** Only diagrams need the code editor, so pages open without it. */
 const CodePanel = late(() => import('./CodePanel.tsx').then((m) => m.CodePanel));
+/** Pasted text that is marked as a formula, such as $$x^2$$. */
+const pastedMaths = (t: string) => /^\$\$[^$]+\$\$$|^\\\[[^]+\\\]$|^\\\([^]+\\\)$/.test(t) || (/^\$[^$\n]+\$$/.test(t) && looksLikeMaths(t.slice(1, -1)));
 
 const useEngine = (e: Engine) => useSyncExternalStore(e.subscribe, e.version);
-const TOOLS: [Tool, any, string, string][] = [['select', MousePointer2, 'Select', 'V'], ['hand', Hand, 'Pan', 'H'], ['rectangle', Square, 'Rectangle', 'R'], ['ellipse', Circle, 'Circle', 'C'], ['diamond', Diamond, 'Diamond', 'D'], ['arrow', ArrowUpRight, 'Arrow', 'A'], ['line', Slash, 'Line', 'L'], ['pen', Pencil, 'Pen', 'P'], ['text', Type, 'Text', 'T'], ['note', StickyNote, 'Sticky note', 'N'], ['figure', Frame, 'Figure', 'F'], ['eraser', Eraser, 'Eraser', 'E']];
+const TOOLS: [Tool, any, string, string][] = [['select', MousePointer2, 'Select', 'V'], ['hand', Hand, 'Pan', 'H'], ['rectangle', Square, 'Rectangle', 'R'], ['ellipse', Circle, 'Circle', 'C'], ['diamond', Diamond, 'Diamond', 'D'], ['arrow', ArrowUpRight, 'Arrow', 'A'], ['line', Slash, 'Line', 'L'], ['pen', Pencil, 'Pen', 'P'], ['text', Type, 'Text', 'T'], ['math', Sigma, 'Equation', 'M'], ['note', StickyNote, 'Sticky note', 'N'], ['figure', Frame, 'Figure', 'F'], ['eraser', Eraser, 'Eraser', 'E']];
 
 /** What the inside of a shape can look like. */
 const FILLS: [FillMode, string, string][] = [['none', 'No fill', ''], ['soft', 'Soft', 'M2 2h12v12H2Z'], ['solid', 'Solid', 'M2 2h12v12H2Z'], ['hatch', 'Hatched', 'M2 6L6 2M2 10L10 2M2 14L14 2M6 14L14 6M10 14L14 10'], ['cross', 'Cross-hatched', 'M2 8L8 2M2 14L14 2M8 14L14 8M8 2L14 8M2 2L14 14M2 8L8 14'], ['dots', 'Dotted', 'M5 5h.01M8 5h.01M11 5h.01M5 8h.01M8 8h.01M11 8h.01M5 11h.01M8 11h.01M11 11h.01']];
@@ -56,7 +60,7 @@ export const CanvasPane = memo(function CanvasPane({ session, engine, codeId, se
       e.preventDefault();
       if (own) engine.paste((JSON.parse(own) as { els: El[] }).els);
       else if (files.length) void addImages(engine, files);
-      else if (text.trim()) { const [x, y] = engine.spot(280, 40), long = text.length > 60; engine.paste([{ id: 'p', type: 'text', x, y, w: long ? 420 : 10, h: 20, z: 0, text: text.trimEnd().slice(0, 20_000), face: engine.style.face, fs: 18, auto: !long }]); }
+      else if (text.trim()) { const [x, y] = engine.spot(280, 40), long = text.length > 60; engine.paste([{ id: 'p', type: 'text', x, y, w: long ? 420 : 10, h: 20, z: 0, text: text.trimEnd().slice(0, 20_000), face: engine.style.face, fs: 18, ...(pastedMaths(text.trim()) ? { auto: true, tex: true } : { auto: !long }) }]); }
     };
     document.addEventListener('copy', copy); document.addEventListener('cut', onCut); document.addEventListener('paste', paste);
     return () => { document.removeEventListener('copy', copy); document.removeEventListener('cut', onCut); document.removeEventListener('paste', paste); };
@@ -97,7 +101,7 @@ function ToolDock({ engine, openInsert, inserting }: { engine: Engine; openInser
     <div className="dock" role="toolbar" aria-label="Canvas tools">
       <Btn icon={Plus} title="Insert (/)" className="accent" on={inserting} run={openInsert} /><i />
       {TOOLS.map(([t, I, n, k]) => <Btn key={t} icon={I} title={`${n} (${k})`} on={engine.tool === t} run={() => { engine.setTool(t); engine.focus(); }} />)}
-      {engine.tool === 'text' && <><i /><Colors text title="Text colour" value={engine.style.tc} theme={engine.theme} pick={(c) => { engine.style.tc = c; engine.notify(); }} /><Menu label={<>{engine.style.fs}<ChevronDown size={12} /></>} title="Text size" items={TEXT_SIZES.map((n) => ({ label: String(n), on: engine.style.fs === n, run: () => { engine.style.fs = n; engine.notify(); } }))} /></>}
+      {(engine.tool === 'text' || engine.tool === 'math') && <><i /><Colors text title="Text colour" value={engine.style.tc} theme={engine.theme} pick={(c) => { engine.style.tc = c; engine.notify(); }} /><Menu label={<>{engine.style.fs}<ChevronDown size={12} /></>} title="Text size" items={TEXT_SIZES.map((n) => ({ label: String(n), on: engine.style.fs === n, run: () => { engine.style.fs = n; engine.notify(); } }))} /></>}
       {engine.tool === 'pen' && <><i /><Colors value={engine.style.pen} theme={engine.theme} pick={(c) => { engine.style.pen = c; engine.notify(); }} />{[2, 3, 6].map((w) => <Btn key={w} title={`${w === 2 ? 'Thin' : w === 3 ? 'Medium' : 'Thick'} pen`} on={engine.style.penSw === w} run={() => { engine.style.penSw = w; engine.notify(); }}><span className="dot" style={{ width: w * 2 + 2, height: w * 2 + 2 }} /></Btn>)}</>}
     </div>
   );
@@ -131,9 +135,10 @@ function PropBar({ engine, openCode }: { engine: Engine; openCode(id: string): v
       {(sh || ln || one?.type === 'draw') && <Menu label={<Minus size={16} />} title="Line style" items={[...([1, 1.5, 3, 5] as const).map((w) => ({ label: { 1: 'Hairline', 1.5: 'Normal', 3: 'Bold', 5: 'Heavy' }[w], on: (sh ?? ln ?? (one as any)).sw === w, run: () => { set({ sw: w }, (e) => e.type === 'shape' || e.type === 'line' || e.type === 'draw'); if (sh) engine.style.sw = w; } })), ...(sh || ln ? [{ line: true }, ...(['solid', 'dashed', 'dotted'] as const).map((d) => ({ label: d[0].toUpperCase() + d.slice(1), on: (sh ?? ln).dash === d, run: () => set({ dash: d }, (e) => e.type === 'shape' || e.type === 'line') }))] : [])]} />}
       {ln && <><Menu label={<>{ln.route[0].toUpperCase() + ln.route.slice(1)}<ChevronDown size={12} /></>} title="Path" items={(['elbow', 'straight', 'arc'] as const).map((r) => ({ label: { elbow: 'Elbow', straight: 'Straight', arc: 'Arc' }[r], on: ln.route === r, run: () => { set({ route: r, bend: undefined }, (e) => e.type === 'line'); if (ln.h1 !== 'none' || ln.h2 !== 'none') engine.style.route = r; } }))} />
         <Menu label={<ArrowUpRight size={16} />} title="Ends" items={[{ head: 'Start' }, ...heads(ln.h1, (h) => set({ h1: h }, (e) => e.type === 'line')), { head: 'End' }, ...heads(ln.h2, (h) => { set({ h2: h }, (e) => e.type === 'line'); })]} /></>}
-      {tx && <><i /><Colors text title="Text colour" value={tx.tc} theme={t} pick={(c) => { set({ tc: c === 'ink' ? undefined : c }, (e) => texty.includes(e as any)); if (tx.type as string === 'text') engine.style.tc = c; }} /><Menu label={<>{{ hand: 'Hand', sans: 'Sans', mono: 'Mono' }[tx.face ?? (tx.type as string === 'note' ? 'hand' : 'sans')]}<ChevronDown size={12} /></>} title="Typeface" items={(['sans', 'hand', 'mono'] as const).map((f) => ({ label: { hand: 'Hand', sans: 'Sans', mono: 'Mono' }[f], on: tx.face === f, run: () => { set({ face: f }, (e) => texty.includes(e as any)); engine.style.face = f; } }))} />
+      {tx && <><i /><Colors text title="Text colour" value={tx.tc} theme={t} pick={(c) => { set({ tc: c === 'ink' ? undefined : c }, (e) => texty.includes(e as any)); if (tx.type as string === 'text') engine.style.tc = c; }} />{!tx.tex && <Menu label={<>{{ hand: 'Hand', sans: 'Sans', mono: 'Mono' }[tx.face ?? (tx.type as string === 'note' ? 'hand' : 'sans')]}<ChevronDown size={12} /></>} title="Typeface" items={(['sans', 'hand', 'mono'] as const).map((f) => ({ label: { hand: 'Hand', sans: 'Sans', mono: 'Mono' }[f], on: tx.face === f, run: () => { set({ face: f }, (e) => texty.includes(e as any)); engine.style.face = f; } }))} />}
         {sizes}
-        <Btn icon={Bold} title="Bold" on={!!tx.bold} run={() => set({ bold: !tx.bold }, (e) => texty.includes(e as any))} />
+        {!tx.tex && <Btn icon={Bold} title="Bold" on={!!tx.bold} run={() => set({ bold: !tx.bold }, (e) => texty.includes(e as any))} />}
+        <Btn icon={Sigma} title={tx.tex ? 'Show as plain text' : 'Show as an equation'} on={!!tx.tex} run={() => engine.setTex(!tx.tex)} />
         <Menu label={<AlignCenterVertical size={15} />} title="Text alignment" items={(['left', 'center', 'right'] as const).map((a) => ({ label: a[0].toUpperCase() + a.slice(1), on: tx.align === a, run: () => set({ align: a }, (e) => texty.includes(e as any)) }))} /></>}
       {!tx && sizes}
       {s.length > 1 && <><i /><Menu label={<AlignStartVertical size={15} />} title="Line up" items={[{ label: 'Left', icon: AlignStartVertical, run: () => engine.align('left') }, { label: 'Centre', icon: AlignCenterVertical, run: () => engine.align('center') }, { label: 'Right', icon: AlignEndVertical, run: () => engine.align('right') }, { label: 'Top', icon: AlignStartHorizontal, run: () => engine.align('top') }, { label: 'Middle', icon: AlignCenterHorizontal, run: () => engine.align('middle') }, { label: 'Bottom', icon: AlignEndHorizontal, run: () => engine.align('bottom') }, { line: true }, { label: 'Space across', icon: AlignHorizontalSpaceAround, run: () => engine.align('across') }, { label: 'Space down', icon: AlignVerticalSpaceAround, run: () => engine.align('down') }]} /></>}
@@ -216,9 +221,10 @@ function MiniMap({ engine }: { engine: Engine }) {
 function TextEditor({ engine }: { engine: Engine }) {
   useEngine(engine);
   const ed = engine.editing, el = ed && engine.scene.get(ed.id), ref = useRef<HTMLTextAreaElement>(null);
-  const key = ed ? `${ed.id}${ed.what}` : '';
+  const math = !!el && ed!.what === 'text' && isFormula(el), key = ed ? `${ed.id}${ed.what}${math}` : '';
   useLayoutEffect(() => { const t = ref.current; if (t) { t.focus({ preventScroll: true }); t.select(); } }, [key]);
   if (!ed || !el) return null;
+  if (math) return <CanvasMath key={ed.id} engine={engine} id={ed.id} close={() => { if (engine.editing?.id === ed.id) engine.stopEditing(); }} />;
   const k = engine.view.k, prop = ed.what === 'name' ? 'name' : ed.what === 'label' ? 'label' : ed.what === 'code' ? 'code' : 'text';
   const value = String((el as any)[prop] ?? '');
   let x = el.x, y = el.y, w = el.w, fs = 16, face: any = 'sans', align: any = 'center', bold = false, color = '', pad = 0, h: number | undefined, mid = false;

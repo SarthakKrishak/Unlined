@@ -2,7 +2,7 @@
 // undo exact, lets the renderer reuse drawings, and makes "what needs saving" a pointer comparison.
 import { uid } from '../../shared/content.ts';
 import type { El, LineEl } from '../../shared/types.ts';
-import { carryPicture, fit, lineLabelBox, routeLine } from './picture.ts';
+import { carryPicture, fit, isFormula, lineLabelBox, routeLine } from './picture.ts';
 import { grow, inside, union, type Box } from './shapes.ts';
 import { boxOf } from './turn.ts';
 
@@ -134,7 +134,7 @@ export class Scene {
     to.push(s);
     s.merge = undefined;
     const target = s[side], left = s[side === 'before' ? 'after' : 'before'];
-    const next: Changes = new Map([...target].map(([id, to]) => { const e = this.shared ? rebase(this.els.get(id) ?? null, left.get(id) ?? null, to) : to; return [id, e?.type === 'diagram' ? fit(e) : e]; }));
+    const next: Changes = new Map([...target].map(([id, to]) => { const e = this.shared ? rebase(this.els.get(id) ?? null, left.get(id) ?? null, to) : to; return [id, e && (e.type === 'diagram' || isFormula(e)) ? fit(e) : e]; }));
     if (this.shared) this.reroute(next);
     const old: Changes = new Map();
     for (const id of next.keys()) old.set(id, this.els.get(id) ?? null);

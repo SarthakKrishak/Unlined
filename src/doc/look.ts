@@ -22,7 +22,7 @@ export const TextStyle = Mark.create({
 export function lookOf(e: Editor): TextLook {
   const { selection: s, storedMarks, schema, doc } = e.state, type = schema.marks.textStyle;
   let marks = storedMarks ?? s.$from.marks();
-  if (!s.empty) doc.nodesBetween(s.from, s.to, (n) => { if (n.isText && marks !== n.marks) { marks = n.marks; return false; } return marks === s.$from.marks(); });
+  if (!s.empty) doc.nodesBetween(s.from, s.to, (n) => { if ((n.isText || n.type.name === 'inlineMath') && marks !== n.marks) { marks = n.marks; return false; } return marks === s.$from.marks(); });
   const a = type.isInSet(marks)?.attrs;
   return { c: a?.c ?? null, fs: a?.fs ?? null };
 }
@@ -43,7 +43,7 @@ export function restyle(e: Editor, to: (was: TextLook, normal: () => number) => 
     const marks = state.storedMarks ?? $from.marks(), m = next(read(type.isInSet(marks)?.attrs), $from.pos);
     tr.setStoredMarks(m ? m.addToSet(marks) : type.removeFromSet(marks));
   } else for (const r of ranges) state.doc.nodesBetween(r.$from.pos, r.$to.pos, (n, pos) => {
-    if (!n.isText) return !n.type.spec.code;
+    if (!n.isText && n.type.name !== 'inlineMath') return !n.type.spec.code;
     const a = Math.max(pos, r.$from.pos), b = Math.min(pos + n.nodeSize, r.$to.pos), m = next(read(type.isInSet(n.marks)?.attrs), a);
     if (m) tr.addMark(a, b, m); else tr.removeMark(a, b, type);
     return false;

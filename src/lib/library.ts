@@ -24,10 +24,12 @@ export async function refreshLibrary() {
 export function putPage(p: PageRow) { useLib.setState((s) => ({ pages: new Map(s.pages).set(p.id, p) })); }
 
 /** Goes up when pages can hold something older versions of the app do not know. */
-const FORMAT = 2;
+const FORMAT = 3;
 /** Tabs that still run an older version reload before such a page reaches them, so they cannot save over it. */
+let asked = false;
 export function needNewest() {
-  if (!WEB) return;
+  if (!WEB || asked) return;
+  asked = true;
   try { if (Number(localStorage.getItem('unlined-format')) >= FORMAT) return; localStorage.setItem('unlined-format', String(FORMAT)); } catch { /* then they are told each time */ }
   const c = new BroadcastChannel('unlined-pages');
   c.postMessage({ t: 'reset', format: FORMAT } satisfies LiveEvent);

@@ -53,6 +53,7 @@ export const InsertMenu = memo(function InsertMenu({ engine, close }: { engine: 
       void ensure(e).then(() => { const f = fit(e), [x, y] = engine.spot(f.w, f.h); engine.add({ ...f, x, y }, { edit: true }); });
     } })),
     { key: 'figure', label: 'Figure', hint: 'A frame you can show in the document', group: 'Blocks', ops: glyph('frame'), words: 'frame container', run: () => { close(); engine.setTool('figure'); } },
+    { key: 'equation', label: 'Equation', hint: 'M', group: 'Blocks', ops: glyph('sigma'), words: 'formula maths math latex tex fraction integral chemistry', run: () => { const [x, y] = engine.spot(120, 40); close(); engine.addText(x + 50, y + 20, true); } },
     { key: 'code', label: 'Code block', group: 'Blocks', ops: glyph('code-xml'), words: 'snippet', run: () => add(320, 60, (b) => ({ ...b, type: 'code', code: '', lang: 'typescript' }), true) },
     { key: 'image', label: 'Image', group: 'Blocks', ops: glyph('image'), words: 'picture photo upload', run: () => file.current?.click() },
     { key: 'note', label: 'Sticky note', group: 'Blocks', ops: glyph('sticky-note'), words: 'comment', run: () => add(190, 190, (b) => ({ ...b, type: 'note', color: engine.style.note, text: '' }), true) },

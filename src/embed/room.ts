@@ -11,6 +11,7 @@ import { modelOf, onLaidOut } from '../diagram/store.ts';
 import { storeImages } from '../lib/api.ts';
 import { faces } from '../lib/faces.ts';
 import { setPrefs, usePrefs } from '../lib/prefs.ts';
+import { onMaths } from '../math/store.ts';
 import { toast } from '../ui/kit.tsx';
 import { Board } from './board.ts';
 import { clean, cleanEntries, goodLink, goodPicture } from './clean.ts';
@@ -90,7 +91,7 @@ export class Room {
     const all = this.frame = () => { if (!auto || !engine.scene.els.size || engine.size().w < 2) return; own = true; engine.fly(engine.scene.bounds(), { ms: 0, max: 1 }); own = false; v = engine.view; };
     all();
     engine.subscribe(() => { if (!own && engine.view !== v) auto = false; });
-    const size = new ResizeObserver(all), off = [onLaidOut(all), () => size.disconnect()];
+    const size = new ResizeObserver(all), off = [onLaidOut(all), onMaths(() => { if (!engine.editing) all(); }), () => size.disconnect()];
     size.observe(document.documentElement);
     setTimeout(() => off.forEach((f) => f()), 8000);
     if (connected) this.sync.link(true);

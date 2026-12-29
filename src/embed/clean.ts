@@ -28,7 +28,7 @@ export function clean(e: any): El | null {
   if (e.rot !== undefined && canTurn(o)) { const r = num(e.rot, 0, -360, 360); if (r) o.rot = r; }
   const words = () => {
     keep('text', str(e.text, 20_000)); if (FACES.includes(e.face)) o.face = e.face; if (e.fs !== undefined) o.fs = num(e.fs, 16, 2, 2000);
-    if (['left', 'center', 'right'].includes(e.align)) o.align = e.align; flag('bold'); if (e.tc !== undefined) o.tc = color(e.tc, 'ink');
+    if (['left', 'center', 'right'].includes(e.align)) o.align = e.align; flag('bold'); if (e.tex === true) o.tex = true; if (e.tc !== undefined) o.tc = color(e.tc, 'ink');
   };
   switch (e.type) {
     case 'shape': o.shape = pick(e.shape, SHAPES, 'rectangle'); o.color = color(e.color, 'ink'); o.fill = pick(e.fill, FILLS, 'soft'); o.sw = num(e.sw, 1.5, 0, 100); o.dash = pick(e.dash, DASHES, 'solid'); flag('round'); words(); break;

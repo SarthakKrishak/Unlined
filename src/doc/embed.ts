@@ -2,9 +2,10 @@
 import type { NodeViewRenderer } from '@tiptap/core';
 import type { El } from '../../shared/types.ts';
 import { onLaidOut } from '../diagram/store.ts';
+import { onMaths } from '../math/store.ts';
 import type { Engine } from '../canvas/engine.ts';
 import { paint } from '../canvas/ops.ts';
-import { pictureOf } from '../canvas/picture.ts';
+import { isFormula, pictureOf } from '../canvas/picture.ts';
 import { outer } from '../canvas/scene.ts';
 import { grow, union, type Box } from '../canvas/shapes.ts';
 import { place } from '../canvas/turn.ts';
@@ -66,7 +67,7 @@ export function embedView(ctx: DocContext): NodeViewRenderer {
     let theme = engine.theme, look = engine.look;
     const offs = [
       engine.scene.subscribe((ch) => { const e = engine.scene.get(cur.attrs.ref); if (ch.has(cur.attrs.ref) || e?.type === 'figure') later(); }),
-      onLaidOut(later), engine.subscribe(() => { if (engine.theme !== theme || engine.look !== look) { theme = engine.theme; look = engine.look; later(); } }), engine.onArt(later),
+      onLaidOut(later), onMaths(() => { for (const e of engine.scene.els.values()) if (isFormula(e)) return later(); }), engine.subscribe(() => { if (engine.theme !== theme || engine.look !== look) { theme = engine.theme; look = engine.look; later(); } }), engine.onArt(later),
     ];
     draw();
     return {

@@ -17,8 +17,8 @@ export async function fromTemplate(t: Template, folder = '') {
   if (p.canvas.length) {
     const parts = await attempt(() => Promise.all([import('../diagram/store.ts'), import('../canvas/picture.ts')]));
     if (!parts) return;
-    const [{ ensure }, { fit }] = parts;
-    await Promise.all(p.canvas.map((e) => (e.type === 'diagram' ? ensure(e) : null)));
+    const [{ ensure }, { ensureFormula, fit, isFormula }] = parts;
+    await Promise.all(p.canvas.map((e) => (e.type === 'diagram' ? ensure(e) : isFormula(e) ? ensureFormula(e) : null)));
     let y = 0;
     p.canvas = p.canvas.map((e) => { const n = { ...fit(e), y }; y += n.h + 90; return n; });
   }

@@ -2,7 +2,7 @@ import { Editor } from '@tiptap/core';
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AArrowDown, AArrowUp, ALargeSmall, Bold, CalendarDays, ChevronDown, Code, Heading1, Heading2, Heading3, Highlighter, Image as ImageIcon, Info, Italic, Link2, List, ListChecks, ListOrdered, ListTree, Minus, Pilcrow, Plus, Quote, Shapes, SquareCode, Strikethrough, Table as TableIcon, Trash, Underline } from 'lucide-react';
+import { AArrowDown, AArrowUp, ALargeSmall, Bold, CalendarDays, ChevronDown, Code, Heading1, Heading2, Heading3, Highlighter, Image as ImageIcon, Info, Italic, Link2, List, ListChecks, ListOrdered, ListTree, Minus, Pilcrow, Plus, Quote, Shapes, Sigma, SquareCode, Strikethrough, Table as TableIcon, Trash, Underline } from 'lucide-react';
 import type { Block, El } from '../../shared/types.ts';
 import type { Engine } from '../canvas/engine.ts';
 import { api, isImage, uploadImage } from '../lib/api.ts';
@@ -15,12 +15,14 @@ import { titleOf } from './embed.ts';
 import { extensions, hrefOf } from './extensions.ts';
 import { lookOf, recolor, resize, setSize } from './look.ts';
 import { looksLikeMarkdown, parseMarkdown } from './markdown.ts';
+import { DocMath } from './DocMath.tsx';
+import { insertMath, isMath, onEditMath } from './math.ts';
 
 interface Heading { text: string; level: number; index: number; n: number }
 /** Headings are read from the top level only, which costs one short loop even on very long pages. */
 function headingsOf(doc: PMNode): Heading[] {
   const out: Heading[] = [];
-  doc.forEach((n, _o, i) => { if (n.type.name === 'heading' && n.childCount) out.push({ text: n.textContent, level: n.attrs.level, index: i, n: out.length }); });
+  doc.forEach((n, _o, i) => { if (n.type.name === 'heading' && n.childCount) out.push({ text: n.textBetween(0, n.content.size, '', (x) => (isMath(x) ? x.attrs.latex : '')), level: n.attrs.level, index: i, n: out.length }); });
   return out;
 }
 const words = new WeakMap<PMNode, number>();
@@ -117,6 +119,7 @@ export const DocPane = memo(function DocPane({ head, session, engine, openHref, 
       {editor && toc && <Outline editor={editor} scroller={scroller} />}
       {editor && !readOnly && <Typeahead editor={editor} engine={engine} pageId={session.id} pickImage={pickImage} />}
       {editor && !readOnly && <Bubble editor={editor} openHref={openHref} />}
+      {editor && !readOnly && <Equation editor={editor} />}
       <input ref={file} type="file" accept="image/*" multiple hidden onChange={async (ev) => { for (const f of [...(ev.target.files ?? [])].filter(isImage)) try { editor?.commands.insertContent({ type: 'image', attrs: { src: await uploadImage(f), alt: f.name } }); } catch (err: any) { toast(err.message, 'bad'); } ev.target.value = ''; }} />
     </section>
   );
@@ -160,6 +163,7 @@ function DocBar({ editor, engine, toc, setToc, pickImage }: { editor: Editor; en
       <Btn icon={Strikethrough} title="Strikethrough (Ctrl+Shift+S)" on={on('strike')} run={() => c().toggleStrike().run()} />
       <Btn icon={Highlighter} title="Highlight (Ctrl+Shift+H)" on={on('highlight')} run={() => c().toggleHighlight().run()} />
       <Btn icon={Code} title="Inline code (Ctrl+E)" on={on('code')} run={() => c().toggleCode().run()} />
+      <Btn icon={Sigma} title="Equation (Ctrl+Alt+M)" run={() => insertMath(editor)} />
       <i />
       <Btn icon={List} title="Bulleted list (Ctrl+Shift+8)" on={on('bulletList')} run={() => c().toggleBulletList().run()} />
       <Btn icon={ListOrdered} title="Numbered list (Ctrl+Shift+7)" on={on('orderedList')} run={() => c().toggleOrderedList().run()} />
@@ -167,6 +171,7 @@ function DocBar({ editor, engine, toc, setToc, pickImage }: { editor: Editor; en
       <i />
       <Menu label={<Plus size={16} />} title="Insert" items={() => [
         { label: 'Image', icon: ImageIcon, run: pickImage }, { label: 'Table', icon: TableIcon, keys: 'Ctrl Alt T', run: () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+        { label: 'Equation', icon: Sigma, keys: 'Ctrl Alt M', run: () => insertMath(editor, true) }, { label: 'Equation in the text', icon: Sigma, run: () => insertMath(editor, false) },
         { label: 'Divider', icon: Minus, run: () => c().setHorizontalRule().run() },
         ...(figures().length ? [{ head: 'From the canvas' }] : []), ...figures().slice(0, 30).map((f) => ({ label: titleOf(f, engine), icon: Shapes, run: () => { c().insertContent({ type: 'embed', attrs: { ref: f.id } }).run(); } })),
       ]} />
@@ -183,6 +188,13 @@ function DocBar({ editor, engine, toc, setToc, pickImage }: { editor: Editor; en
 function Count({ editor }: { editor: Editor }) {
   useEditorTick(editor, 700);
   return <span className="count">{countWords(editor.state.doc).toLocaleString()} words</span>;
+}
+
+/** The box to write an equation in, while one is open. */
+function Equation({ editor }: { editor: Editor }) {
+  const [open, setOpen] = useState(0);
+  useEffect(() => onEditMath(editor, () => setOpen((n) => n || Date.now())), [editor]);
+  return open ? <DocMath key={open} editor={editor} close={() => setOpen(0)} /> : null;
 }
 
 function Outline({ editor, scroller }: { editor: Editor; scroller: React.RefObject<HTMLDivElement | null> }) {
@@ -232,7 +244,7 @@ function Bubble({ editor, openHref }: { editor: Editor; openHref(h: string): voi
     <div className="bubble" style={{ left: x, top: y }} onMouseDown={(e) => { if (!(e.target as HTMLElement).closest('input')) e.preventDefault(); }}>
       {link !== null ? <form onSubmit={(e) => { e.preventDefault(); save(); }}><input autoFocus value={link} placeholder="Paste a link" aria-label="Link address" onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setLink(null); editor.commands.focus(); } }} /><button>Save</button></form>
         : empty && href ? <><a href={href} onClick={(e) => { e.preventDefault(); openHref(href); }}>{href.slice(0, 48)}</a><button onClick={() => setLink(href)}>Edit</button><button onClick={() => c().extendMarkRange('link').unsetLink().run()}>Remove</button></>
-          : <><Colors text custom={false} title="Text colour" theme={theme} value={lookOf(editor).c ?? 'ink'} pick={(x) => recolor(editor, x)} /><Btn icon={Bold} title="Bold" on={editor.isActive('bold')} run={() => c().toggleBold().run()} /><Btn icon={Italic} title="Italic" on={editor.isActive('italic')} run={() => c().toggleItalic().run()} /><Btn icon={Strikethrough} title="Strikethrough" on={editor.isActive('strike')} run={() => c().toggleStrike().run()} /><Btn icon={Highlighter} title="Highlight" on={editor.isActive('highlight')} run={() => c().toggleHighlight().run()} /><Btn icon={Code} title="Inline code" on={editor.isActive('code')} run={() => c().toggleCode().run()} /><Btn icon={Link2} title="Link (Ctrl+K)" on={!!href} run={() => setLink(href ?? '')} /><i /><Btn icon={Heading1} title="Heading 1" on={editor.isActive('heading', { level: 1 })} run={() => c().toggleHeading({ level: 1 }).run()} /><Btn icon={Heading2} title="Heading 2" on={editor.isActive('heading', { level: 2 })} run={() => c().toggleHeading({ level: 2 }).run()} /></>}
+          : <><Colors text custom={false} title="Text colour" theme={theme} value={lookOf(editor).c ?? 'ink'} pick={(x) => recolor(editor, x)} /><Btn icon={Bold} title="Bold" on={editor.isActive('bold')} run={() => c().toggleBold().run()} /><Btn icon={Italic} title="Italic" on={editor.isActive('italic')} run={() => c().toggleItalic().run()} /><Btn icon={Strikethrough} title="Strikethrough" on={editor.isActive('strike')} run={() => c().toggleStrike().run()} /><Btn icon={Highlighter} title="Highlight" on={editor.isActive('highlight')} run={() => c().toggleHighlight().run()} /><Btn icon={Code} title="Inline code" on={editor.isActive('code')} run={() => c().toggleCode().run()} /><Btn icon={Sigma} title="Make it an equation" run={() => insertMath(editor)} /><Btn icon={Link2} title="Link (Ctrl+K)" on={!!href} run={() => setLink(href ?? '')} /><i /><Btn icon={Heading1} title="Heading 1" on={editor.isActive('heading', { level: 1 })} run={() => c().toggleHeading({ level: 1 }).run()} /><Btn icon={Heading2} title="Heading 2" on={editor.isActive('heading', { level: 2 })} run={() => c().toggleHeading({ level: 2 }).run()} /></>}
     </div>
   );
 }
@@ -258,7 +270,7 @@ function Typeahead({ editor, engine, pageId, pickImage }: { editor: Editor; engi
       setI(0);
     };
     const upd = ({ transaction }: any) => { if (transaction.docChanged || transaction.selectionSet) f(); };
-    const blur = () => setTimeout(() => setSt(null), 150);
+    const blur = () => setTimeout(() => { if (!editor.isFocused) setSt(null); }, 150); // it may be back already, with the next thing being typed
     editor.on('transaction', upd); editor.on('blur', blur);
     return () => { editor.off('transaction', upd); editor.off('blur', blur); };
   }, [editor]);
@@ -271,6 +283,7 @@ function Typeahead({ editor, engine, pageId, pickImage }: { editor: Editor; engi
         { label: 'Heading 1', icon: Heading1, words: 'title h1', run: (e) => e.chain().focus().setHeading({ level: 1 }).run() }, { label: 'Heading 2', icon: Heading2, words: 'h2', run: (e) => e.chain().focus().setHeading({ level: 2 }).run() }, { label: 'Heading 3', icon: Heading3, words: 'h3', run: (e) => e.chain().focus().setHeading({ level: 3 }).run() },
         { label: 'Bulleted list', icon: List, words: 'ul points', run: (e) => e.chain().focus().toggleBulletList().run() }, { label: 'Numbered list', icon: ListOrdered, words: 'ol', run: (e) => e.chain().focus().toggleOrderedList().run() }, { label: 'Checklist', icon: ListChecks, words: 'todo task', run: (e) => e.chain().focus().toggleTaskList().run() },
         { label: 'Code block', icon: SquareCode, words: 'snippet', run: (e) => e.chain().focus().setNode('codeBlock').run() }, { label: 'Table', icon: TableIcon, words: 'grid', run: (e) => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }, { label: 'Image', icon: ImageIcon, words: 'picture photo', run: pickImage },
+        { label: 'Equation', icon: Sigma, words: 'formula maths math latex tex fraction integral chemistry', run: (e) => insertMath(e, true) }, { label: 'Equation in the text', icon: Sigma, words: 'inline formula maths math latex tex', run: (e) => insertMath(e, false) },
         { label: 'Callout', icon: Info, words: 'note tip warning', run: (e) => e.chain().focus().wrapIn('callout').run() }, { label: 'Quote', icon: Quote, words: 'blockquote', run: (e) => e.chain().focus().toggleBlockquote().run() }, { label: 'Divider', icon: Minus, words: 'line rule', run: (e) => e.chain().focus().setHorizontalRule().run() },
         { label: 'Today’s date', icon: CalendarDays, words: 'date time', run: put(new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) + ' ') },
         ...[...engine.scene.els.values()].filter((x) => x.type === 'figure' || x.type === 'diagram').map((x): Pick => ({ label: titleOf(x, engine), hint: 'From the canvas', icon: Shapes, words: 'figure diagram embed canvas', run: put([{ type: 'embed', attrs: { ref: x.id } }]) })),

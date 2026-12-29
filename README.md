@@ -31,7 +31,11 @@ Backend [color: blue] {
 }
 ```
 
-Press `?` anywhere for the keyboard shortcuts. Some useful ones on the canvas: `R` rectangle, `C` circle, `D` diamond, `A` arrow, `L` line, `P` pen, `T` text, `.` and `,` to turn what is selected, and `Ctrl+Shift+>` or `Ctrl+Shift+<` for larger or smaller text, which also works in documents.
+Press `?` anywhere for the keyboard shortcuts. Some useful ones on the canvas: `R` rectangle, `C` circle, `D` diamond, `A` arrow, `L` line, `P` pen, `T` text, `M` equation, `.` and `,` to turn what is selected, and `Ctrl+Shift+>` or `Ctrl+Shift+<` for larger or smaller text, which also works in documents.
+
+## Equations
+
+In a document, write `$x^2$` in a sentence, type `$$` and Enter for an equation on its own line, or press `Ctrl+Alt+M`. On the canvas, press `M`, or select a text, shape or note and press the Σ button. The box that opens has buttons for fractions, roots, sums, matrices, Greek letters and ready-made formulas, and understands words such as `sqrt(x+1)`, `pi` and `<=`. Underneath it is LaTeX, with `\ce{…}` for chemistry, so formulas can be pasted from and copied to other programs.
 
 ## How edits are kept safe
 

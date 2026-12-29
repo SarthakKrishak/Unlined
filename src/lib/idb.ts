@@ -25,6 +25,8 @@ async function run<T>(store: Store, mode: IDBTransactionMode, fn: (s: IDBObjectS
 export const idb = {
   get: (s: Store, k: string): Promise<any> => run(s, 'readonly', (o) => o.get(k)),
   set: (s: Store, k: string, v: unknown) => run(s, 'readwrite', (o) => o.put(v, k)),
+  many: (s: Store, keys: string[]): Promise<any[]> => open().then((d) => new Promise((ok, fail) => { const t = d.transaction(s, 'readonly'), o = t.objectStore(s), r = keys.map((k) => o.get(k)); t.oncomplete = () => ok(r.map((x) => x.result)); t.onerror = t.onabort = () => fail(t.error); })),
+  setMany: (s: Store, list: [string, unknown][]) => open().then((d) => new Promise<void>((ok, fail) => { const t = d.transaction(s, 'readwrite'), o = t.objectStore(s); for (const [k, v] of list) o.put(v, k); t.oncomplete = () => ok(); t.onerror = t.onabort = () => fail(t.error); })),
   del: (s: Store, k: string) => run(s, 'readwrite', (o) => o.delete(k)),
   keys: (s: Store): Promise<IDBValidKey[]> => run(s, 'readonly', (o) => o.getAllKeys()),
 };

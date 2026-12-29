@@ -73,7 +73,11 @@ export interface Base {
   /** Turned clockwise about its middle, in degrees. The box above is the one before turning. */
   rot?: number;
 }
-export interface TextStyle { text?: string; face?: Face; fs?: number; align?: Align; bold?: boolean; tc?: string }
+export interface TextStyle {
+  text?: string; face?: Face; fs?: number; align?: Align; bold?: boolean; tc?: string;
+  /** The text is LaTeX and shown as a formula. Versions that do not know this show the text itself. */
+  tex?: boolean;
+}
 
 export interface ShapeEl extends Base, TextStyle {
   type: 'shape'; shape: ShapeKind; color: string; fill: FillMode; sw: number; dash: Dash; round?: boolean;

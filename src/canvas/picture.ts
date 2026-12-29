@@ -1,6 +1,8 @@
 // Element -> drawing operations, in coordinates local to the element so moving one costs nothing.
-import type { Anchor, DeviceKind, El, LineEl } from '../../shared/types.ts';
+import type { Anchor, DeviceKind, El, LineEl, NoteEl, ShapeEl, TextEl } from '../../shared/types.ts';
 import { drawnOf, errorOf } from '../diagram/store.ts';
+import { mathOps, mathSize } from '../math/draw.ts';
+import { ensureMaths, mathsNow, mathsOf, type Maths, type Side } from '../math/store.ts';
 import { ink, onLook, PAPER, QUIET, TEXT, type Theme } from './colors.ts';
 import { codeOps, codeSize } from './codeblock.ts';
 import type { Op } from './ops.ts';
@@ -21,7 +23,7 @@ export function carryPicture(from: El, to: El) {
 export function pictureOf(el: El, theme: Theme): Op[] {
   if (el.type === 'diagram') return diagramOps(el, theme);
   let p = cache[theme].get(el);
-  if (!p) cache[theme].set(el, (p = build(el, theme)));
+  if (!p) { waiting = false; p = build(el, theme); if (!waiting) cache[theme].set(el, p); }
   return p;
 }
 
@@ -33,6 +35,34 @@ export function labelBox(el: Extract<El, { type: 'shape' | 'note' }>): { w: numb
   if (el.type === 'note') return { w: el.w - 28, pad: 14, cy: el.h / 2 };
   const [ix] = textInset(el.shape);
   return { w: Math.max(12, el.w * ix - (ix === 1 ? 20 : 4)), pad: 10, cy: el.shape === 'triangle' ? el.h * 0.68 : el.shape === 'cylinder' ? el.h * 0.56 : el.shape === 'document' ? el.h * 0.46 : el.h / 2 };
+}
+
+/** Text that is shown as a formula. */
+type Formula = (TextEl | ShapeEl | NoteEl) & { tex: true };
+export const isFormula = (e: El): e is Formula => (e.type === 'text' || e.type === 'shape' || e.type === 'note') && !!e.tex;
+const side = (e: Formula): Side => e.align ?? (e.type === 'shape' ? 'center' : 'left');
+/** Whether the formula can be drawn now. This does not start any work. */
+export const formulaReady = (e: Formula) => !e.text?.trim() || !!mathsNow(e.text, true, side(e));
+export const ensureFormula = (e: Formula) => (e.text?.trim() ? ensureMaths(e.text, true, side(e)) : null);
+/** What was last drawn for an item, shown while the next letters are worked out or do not make sense yet. */
+const drawn = new Map<string, Maths>();
+let waiting = false; // set when a picture is not the final one, so that it is not remembered
+function mathsFor(e: Formula): Maths | null {
+  if (!e.text?.trim()) return null;
+  const a = mathsOf(e.text, true, side(e));
+  if (a && 'w' in a) { if (drawn.get(e.id) !== a) { drawn.delete(e.id); drawn.set(e.id, a); if (drawn.size > 500) drawn.delete(drawn.keys().next().value!); } return a; }
+  waiting = true;
+  return drawn.get(e.id) ?? null;
+}
+/** The size of a formula, made to fit across `max`. */
+function mathFit(m: Maths, fs: number, max: number) { const s = mathSize(m, fs), k = s.w > max ? max / s.w : 1; return { w: s.w * k, h: s.h * k, fs: fs * k }; }
+/** A formula with its middle at cy. x is its left edge, middle or right edge. */
+function formula(e: Formula, x: number, cy: number, color: string, theme: Theme, max: number): Op[] {
+  const fs = fsOf(e), a = side(e), m = mathsFor(e), from = (w: number) => (a === 'left' ? x : a === 'center' ? x - w / 2 : x - w);
+  if (m) { const s = mathFit(m, fs, max); return mathOps(m, s.fs, from(s.w), cy - s.h / 2, color); }
+  if (!e.text?.trim()) { if (e.type !== 'text') return []; const w = fs * 0.9, h = fs * 1.1; return [{ k: 0, d: rectPath(from(w), cy - h / 2, w, h, 3), stroke: QUIET[theme], sw: 1.2, dash: [4, 4] }]; }
+  const t = sizeText(e.text, 'mono', fs * 0.8, Infinity), k = Math.min(1, (e.type === 'text' ? e.w : max) / t.w);
+  return lines(e.text, x, cy, fs * 0.8 * k, 'mono', false, QUIET[theme], a, Infinity);
 }
 function lines(text: string, x: number, cy: number, fs: number, face: any, bold: boolean | undefined, color: string, a: 'left' | 'center' | 'right', max: number): Op[] {
   const t = sizeText(text, face, fs, max, bold);
@@ -49,7 +79,8 @@ function build(el: El, theme: Theme): Op[] {
       if (el.text) {
         const b = labelBox(el), a = el.align ?? 'center';
         const x = a === 'left' ? (el.w - b.w) / 2 : a === 'right' ? (el.w + b.w) / 2 : el.w / 2;
-        ops.push(...lines(el.text, x, b.cy, fsOf(el), el.face, el.bold, el.tc ? ink(el.tc, theme).line : el.fill === 'solid' ? c.onSolid : TEXT[theme], a, b.w));
+        const color = el.tc ? ink(el.tc, theme).line : el.fill === 'solid' ? c.onSolid : TEXT[theme];
+        ops.push(...(isFormula(el) ? formula(el, x, b.cy, color, theme, b.w) : lines(el.text, x, b.cy, fsOf(el), el.face, el.bold, color, a, b.w)));
       }
       return ops;
     }
@@ -58,13 +89,15 @@ function build(el: El, theme: Theme): Op[] {
       const d = `M0 4q0 -4 4 -4H${el.w - 4}q4 0 4 4V${el.h - f}L${el.w - f} ${el.h}H4q-4 0 -4 -4Z`;
       const ops: Op[] = [{ k: 0, d, fill: '#000', o: 0.09, dx: 2, dy: 4 }, { k: 0, d, fill: theme === 'light' ? c.soft : c.soft, stroke: c.line, sw: 0.8 }, { k: 0, d: `M${el.w} ${el.h - f}h${-f}v${f}Z`, fill: c.line, o: 0.35 }];
       if (el.text) {
-        const b = labelBox(el), t = sizeText(el.text, el.face ?? 'hand', fsOf(el), b.w, el.bold), a = el.align ?? 'left';
-        ops.push(...lines(el.text, a === 'center' ? el.w / 2 : a === 'right' ? el.w - b.pad : b.pad, b.pad + t.h / 2, fsOf(el), el.face ?? 'hand', el.bold, el.tc ? ink(el.tc, theme).line : TEXT[theme], a, b.w));
+        const b = labelBox(el), a = el.align ?? 'left', x = a === 'center' ? el.w / 2 : a === 'right' ? el.w - b.pad : b.pad, color = el.tc ? ink(el.tc, theme).line : TEXT[theme];
+        if (isFormula(el)) { const m = mathsFor(el); ops.push(...formula(el, x, b.pad + (m ? mathFit(m, fsOf(el), b.w).h : fsOf(el)) / 2, color, theme, b.w)); }
+        else ops.push(...lines(el.text, x, b.pad + sizeText(el.text, el.face ?? 'hand', fsOf(el), b.w, el.bold).h / 2, fsOf(el), el.face ?? 'hand', el.bold, color, a, b.w));
       }
       return ops;
     }
     case 'text': {
       const a = el.align ?? 'left', x = a === 'left' ? 0 : a === 'center' ? el.w / 2 : el.w;
+      if (isFormula(el)) return formula(el, x, el.h / 2, el.tc ? ink(el.tc, theme).line : TEXT[theme], theme, Infinity);
       return lines(el.text, x, el.h / 2, fsOf(el), el.face, el.bold, el.tc ? ink(el.tc, theme).line : TEXT[theme], a, el.auto === false ? el.w : Infinity);
     }
     case 'draw': {
@@ -209,6 +242,16 @@ function deviceOps(kind: DeviceKind, w: number, h: number, theme: Theme): Op[] {
 
 /** Adjusts boxes that depend on their text, so nothing is ever cut off. */
 export function fit(el: El): El {
+  if (isFormula(el)) {
+    const fs = fsOf(el), m = mathsFor(el);
+    if (el.type === 'text') {
+      if (!m && (el.text.trim() || el.w > 10)) return el; // its size follows as soon as it is drawn
+      const s = m ? mathSize(m, fs) : { w: Math.ceil(fs * 0.9), h: Math.ceil(fs * 1.4) };
+      return s.w === el.w && s.h === el.h ? el : sized(el, s.w, s.h, el.align === 'center' ? 0.5 : el.align === 'right' ? 1 : 0);
+    }
+    const b = labelBox(el), h = m ? mathFit(m, fs, b.w).h : 0, need = !m ? 0 : el.type === 'note' ? h + 28 : (h + 12) / textInset(el.shape)[1];
+    return need > el.h ? sized(el, el.w, Math.ceil(need)) : el;
+  }
   if (el.type === 'text') {
     const t = sizeText(el.text || ' ', el.face, fsOf(el), el.auto === false ? el.w : Infinity, el.bold);
     const w = el.auto === false ? el.w : Math.max(8, t.w);

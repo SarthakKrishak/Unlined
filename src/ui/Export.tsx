@@ -6,6 +6,8 @@ import { toPng, toSvg } from '../canvas/export.ts';
 import { addressOf } from '../lib/api.ts';
 import { download } from '../lib/download.ts';
 import type { Session } from '../lib/session.ts';
+import { mathSvg } from '../math/draw.ts';
+import { ensureMaths } from '../math/store.ts';
 import { Pick } from './Dialogs.tsx';
 import { attempt, Dialog, toast } from './kit.tsx';
 
@@ -44,12 +46,13 @@ async function docBody(session: Session, engine: Engine): Promise<string> {
   const d = document.implementation.createHTMLDocument(''), root = d.createElement('main');
   root.innerHTML = toHtml(session.blocks());
   for (const n of root.querySelectorAll<HTMLElement>('[data-embed]')) { const e = engine.scene.get(n.dataset.embed!); if (!e) { n.remove(); continue; } const p = embedParts(engine, e); if (p.list.length) n.innerHTML = (await toSvg(p.list, { theme: 'light', background: false }, e.type === 'diagram' ? undefined : p.box)).svg; }
+  for (const n of root.querySelectorAll<HTMLElement>('[data-type$="-math"]')) { const s = n.dataset.latex ?? '', a = s.trim() ? await ensureMaths(s, n.dataset.type === 'block-math') : null; if (!a) n.remove(); else if ('w' in a) n.innerHTML = mathSvg(a, s); }
   for (const i of root.querySelectorAll('img')) { const s = i.getAttribute('src')!; if (s.startsWith('/assets/')) { const b = await (await fetch(await addressOf(s))).blob(); i.src = await new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.readAsDataURL(b); }); } if (i.dataset.width) i.style.width = `${i.dataset.width}%`; }
   const h = d.createElement('h1'); h.className = 'title'; h.textContent = session.meta.title;
   root.prepend(h);
   return root.outerHTML;
 }
-const PRINT = `body{font:16px/1.6 "Segoe UI",system-ui,sans-serif;color:#171717;margin:0}main{max-width:46rem;margin:2rem auto;padding:0 1rem}h1,h2,h3{line-height:1.25;break-after:avoid}.title{font-size:2.200rem}pre{background:#F3F5F4;padding:1rem;border-radius:6px;white-space:pre-wrap;font:13px/1.5 Consolas,monospace}table{border-collapse:collapse;width:100%}td,th{border:1px solid #C9D2CF;padding:.4rem .6rem;text-align:left;vertical-align:top}img,svg{max-width:100%;height:auto}blockquote{border-left:3px solid #0B7A66;margin-left:0;padding-left:1rem}[data-callout]{background:#E6F3F0;border-radius:6px;padding:.6rem 1rem;margin:1rem 0}[data-embed]{margin:1rem 0;break-inside:avoid}ul[data-type=taskList]{list-style:none;padding-left:0}ul[data-type=taskList] li{display:flex;gap:.5rem}ul[data-type=taskList] p{margin:0}.sheet svg{width:100%;height:auto;max-height:95vh}.break{break-before:page}@media print{main{margin:0 auto}}`;
+const PRINT = `[data-type=block-math]{text-align:center;margin:1.1rem 0;break-inside:avoid}[data-type$=-math] svg{max-width:none}body{font:16px/1.6 "Segoe UI",system-ui,sans-serif;color:#171717;margin:0}main{max-width:46rem;margin:2rem auto;padding:0 1rem}h1,h2,h3{line-height:1.25;break-after:avoid}.title{font-size:2.200rem}pre{background:#F3F5F4;padding:1rem;border-radius:6px;white-space:pre-wrap;font:13px/1.5 Consolas,monospace}table{border-collapse:collapse;width:100%}td,th{border:1px solid #C9D2CF;padding:.4rem .6rem;text-align:left;vertical-align:top}img,svg{max-width:100%;height:auto}blockquote{border-left:3px solid #0B7A66;margin-left:0;padding-left:1rem}[data-callout]{background:#E6F3F0;border-radius:6px;padding:.6rem 1rem;margin:1rem 0}[data-embed]{margin:1rem 0;break-inside:avoid}ul[data-type=taskList]{list-style:none;padding-left:0}ul[data-type=taskList] li{display:flex;gap:.5rem}ul[data-type=taskList] p{margin:0}.sheet svg{width:100%;height:auto;max-height:95vh}.break{break-before:page}@media print{main{margin:0 auto}}`;
 const TINTS = COLOR_NAMES.filter((n) => n !== 'ink').map((n) => `[data-c=${n}]{color:${ink(n, 'light').line}}`).join('');
 const wrap = (body: string, title: string) => `<!doctype html><meta charset="utf-8"><title>${title.replace(/[<&]/g, ' ')}</title><style>${PRINT}${TINTS}</style>${body}`;
 export const pageHtml = async (s: Session, e: Engine) => wrap(await docBody(s, e), s.meta.title);

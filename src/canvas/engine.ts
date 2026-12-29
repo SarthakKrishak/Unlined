@@ -6,17 +6,18 @@
 import { uid } from '../../shared/content.ts';
 import type { Anchor, Dash, DiagramEl, El, Face, FillMode, Head, LineEl, Route, ShapeKind } from '../../shared/types.ts';
 import { drawnOf, keyOf, onLaidOut } from '../diagram/store.ts';
+import { onMaths } from '../math/store.ts';
 import { currentLook, ink, PAPER, PICK, type Theme } from './colors.ts';
 import { whenIconsLoad } from './icons.ts';
 import { paint, whenArtLoads } from './ops.ts';
-import { fit, forgetPictures, fsOf, linePts, pictureOf, routeLine, strokePath } from './picture.ts';
+import { fit, forgetPictures, formulaReady, fsOf, isFormula, linePts, pictureOf, routeLine, strokePath } from './picture.ts';
 import { distToLine, pointAlong } from './route.ts';
 import { grow, hits, inside, insideShape, rectPath, shapePath, union, type Box, type Pt } from './shapes.ts';
 import { moveEl, outer, Scene, shiftLine, type Changes } from './scene.ts';
 import { FAMILY, LINE, nextSize, sizeText } from './text.ts';
 import { boxOf, canTurn, middle, place, turn, turned } from './turn.ts';
 
-export type Tool = 'select' | 'hand' | 'rectangle' | 'ellipse' | 'diamond' | 'arrow' | 'line' | 'pen' | 'text' | 'note' | 'figure' | 'eraser';
+export type Tool = 'select' | 'hand' | 'rectangle' | 'ellipse' | 'diamond' | 'arrow' | 'line' | 'pen' | 'text' | 'math' | 'note' | 'figure' | 'eraser';
 export interface View { x: number; y: number; k: number }
 export interface Defaults { color: string; fill: FillMode; sw: number; dash: Dash; face: Face; /** 'auto' runs straight to a free spot, and at right angles between two items. */ route: Route | 'auto'; h2: Head; pen: string; penSw: number; note: string; tc: string; fs: number }
 /** What a person is in the middle of, which is not part of the drawing yet. */
@@ -114,7 +115,7 @@ export class Engine {
     listen('dblclick', (e) => this.dbl(e)); listen('wheel', (e) => this.wheel(e), { passive: false });
     listen('keydown', (e) => this.key(e)); listen('keyup', (e) => { if (e.code === 'Space') { this.space = false; this.cursor(); } });
     listen('contextmenu', (e) => { if (e.target !== root) return; e.preventDefault(); this.context(e); });
-    this.off.push(() => ro.disconnect(), this.scene.subscribe((c, b) => this.changed(c, b)), onLaidOut((k) => this.laidOut(k)));
+    this.off.push(() => ro.disconnect(), this.scene.subscribe((c, b) => this.changed(c, b)), onLaidOut((k) => this.laidOut(k)), onMaths(() => this.formulas()));
     // Letters of an alphabet that was not here yet change how text breaks into lines.
     const faced = () => { forgetPictures(); this.repaint(); };
     document.fonts.addEventListener('loadingdone', faced); this.off.push(() => document.fonts.removeEventListener('loadingdone', faced));
@@ -144,6 +145,22 @@ export class Engine {
     for (const e of this.scene.els.values()) if (e.type === 'diagram' && keyOf(e) === k) { const f = fit(e); if (f !== e && !this.scene.readonly) c.set(e.id, f); this.damage(outer(f)); }
     this.scene.change(c, { history: false, by: 'layout' });
     this.invalidate();
+  }
+
+  private known = new WeakSet<El>();
+  /** Formulas were drawn: show them, and give them the size they turned out to have. */
+  private formulas() {
+    const c: Changes = new Map();
+    let any = false;
+    for (const e of this.scene.els.values()) {
+      if (!isFormula(e) || this.known.has(e) || !formulaReady(e)) continue;
+      const f = fit(e);
+      // Letters differ a little between computers. That is no reason to change a page that is only looked at.
+      if (f !== e && !this.scene.readonly && (this.editing?.id === e.id || Math.abs(f.w - e.w) > 2 || Math.abs(f.h - e.h) > 2)) c.set(e.id, f); else this.known.add(e);
+      any = true; this.damage(outer(f));
+    }
+    if (c.size) { this.scene.change(c, { history: false, by: 'layout' }); for (const e of c.values()) this.known.add(this.scene.get(e!.id)!); }
+    if (any) this.notify();
   }
 
   // ------------------------------------------------------------ rendering
@@ -186,7 +203,7 @@ export class Engine {
     place(ctx, e, (e.x + dx - area.x) * s, (e.y + dy - area.y) * s, s * z);
     ctx.globalAlpha = e.opacity ?? 1;
     let ops = pictureOf(e, this.theme);
-    if (this.editing?.id === e.id && this.editing.what === 'text') ops = ops.filter((o) => o.k !== 1);
+    if (this.editing?.id === e.id && this.editing.what === 'text' && !isFormula(e)) ops = ops.filter((o) => o.k !== 1);
     paint(ctx, ops, s * z, e.type === 'diagram' || (e.type === 'code' && !e.rot) ? { x: (area.x - e.x - dx) / z, y: (area.y - e.y - dy) / z, w: area.w / z, h: area.h / z } : undefined);
     ctx.globalAlpha = 1;
   }
@@ -403,10 +420,10 @@ export class Engine {
       if (this.drag?.t !== 'turn') this.low = sy([mx, y0 - far]) < 58 && sy([mx, y1 + far]) > 58 && sy([mx, y1 + far]) < (this.root?.clientHeight ?? 0) - 60;
       up.push({ h: 'turn', p: [mx, this.low ? y1 + far : y0 - far] });
     }
-    if (one?.type === 'text') return [{ h: 'w', p: [x0, my] }, { h: 'e', p: [x1, my] }, ...up];
+    if (one?.type === 'text' && !one.tex) return [{ h: 'w', p: [x0, my] }, { h: 'e', p: [x1, my] }, ...up];
     if (one?.type === 'code') return up;
     const corners: { h: Handle; p: Pt }[] = [{ h: 'nw', p: [x0, y0] }, { h: 'ne', p: [x1, y0] }, { h: 'se', p: [x1, y1] }, { h: 'sw', p: [x0, y1] }, ...up];
-    if (!one || one.type === 'diagram' || one.type === 'icon' || one.type === 'image' || one.type === 'draw') return corners;
+    if (!one || one.type === 'diagram' || one.type === 'icon' || one.type === 'image' || one.type === 'draw' || one.type === 'text') return corners;
     const small = 40 / this.view.k;
     return corners.concat(b.w > small ? [{ h: 'n', p: [mx, y0] }, { h: 's', p: [mx, y1] }] : [], b.h > small ? [{ h: 'w', p: [x0, my] }, { h: 'e', p: [x1, my] }] : []);
   }
@@ -438,14 +455,17 @@ export class Engine {
   select(ids: Iterable<string>) { this.sel = this.scene.expand(ids); this.node = null; this.invalidate(); this.notify(); }
   selected(): El[] { const out: El[] = []; for (const id of this.sel) { const e = this.scene.get(id); if (e) out.push(e); } return out; }
   setTool(t: Tool) { this.tool = t; this.hover = null; if (t !== 'select') { this.sel.clear(); this.node = null; } this.cursor(); this.invalidate(); this.notify(); }
-  edit(e: Editing) { if (e?.id !== this.editing?.id) this.finish(); this.editing = e; if (e) this.sel = new Set([e.id]); this.repaintEl(e?.id); this.notify(); }
+  /** Everything done to a formula while its box is open is one step back. */
+  hold: object = {};
+  edit(e: Editing) { if (e?.id !== this.editing?.id) { this.finish(); this.hold = {}; } this.editing = e; if (e) this.sel = new Set([e.id]); this.repaintEl(e?.id); this.notify(); }
   stopEditing() { this.finish(); this.notify(); this.focus(); }
   /** Text left empty goes away again, and a figure needs a name. */
   private finish() {
     const ed = this.editing, e = ed && this.scene.get(ed.id);
     this.editing = null;
     if (!e) return;
-    if (e.type === 'text' && !e.text.trim()) this.scene.change(new Map([[e.id, null]]), { merge: `edit${e.id}` });
+    if (isFormula(e) && !e.text?.trim()) { const n = { ...e } as El & { tex?: boolean }; delete n.tex; this.scene.change(new Map([[e.id, e.type === 'text' ? null : n]]), { hold: this.hold }); }
+    else if (e.type === 'text' && !e.text.trim()) this.scene.change(new Map([[e.id, null]]), { merge: `edit${e.id}` });
     else if (e.type === 'figure' && !e.name.trim()) this.scene.change(new Map([[e.id, { ...e, name: 'Figure' }]]), { merge: `edit${e.id}` });
     this.repaintEl(e.id);
   }
@@ -454,7 +474,7 @@ export class Engine {
   private repaintEl(id?: string) { const e = id && this.scene.get(id); if (e) this.damage(outer(e)); }
   private cursor(h?: string) {
     if (!this.root) return;
-    this.root.style.cursor = h ?? (this.drag?.t === 'pan' ? 'grabbing' : this.space || this.tool === 'hand' ? 'grab' : this.tool === 'select' ? 'default' : this.tool === 'text' ? 'text' : 'crosshair');
+    this.root.style.cursor = h ?? (this.drag?.t === 'pan' ? 'grabbing' : this.space || this.tool === 'hand' ? 'grab' : this.tool === 'select' ? 'default' : this.tool === 'text' || this.tool === 'math' ? 'text' : 'crosshair');
   }
 
   hit(wx: number, wy: number, o: { locked?: boolean; bind?: boolean; skip?: string; rim?: boolean } = {}): El | null {
@@ -536,24 +556,36 @@ export class Engine {
         this.drag = { t: 'create', x, y, from, el: { id: uid(), type: 'line', x, y, w: 0, h: 0, z: this.scene.topZ(), a: [x, y], b: [x, y], route: 'straight', h1: 'none', h2: this.tool === 'arrow' ? this.style.h2 : 'none', color: 'ink', sw: this.style.sw || 1.5, dash: this.style.dash } };
         break;
       }
-      case 'text': { this.addText(x, y); return; }
+      case 'text': case 'math': { this.addText(x, y, this.tool === 'math'); return; }
       default: this.drag = { t: 'create', x, y, el: this.fresh(this.tool as 'rectangle', x, y) };
     }
     this.invalidate();
   }
-  private fresh(t: Exclude<Tool, 'select' | 'hand' | 'text' | 'pen' | 'eraser' | 'arrow' | 'line'>, x: number, y: number): El {
+  private fresh(t: Exclude<Tool, 'select' | 'hand' | 'text' | 'math' | 'pen' | 'eraser' | 'arrow' | 'line'>, x: number, y: number): El {
     const b = { id: uid(), x, y, w: 0, h: 0, z: this.scene.topZ() }, s = this.style;
     if (t === 'note') return { ...b, type: 'note', color: s.note, text: '' };
     if (t === 'figure') { let n = 1; for (const e of this.scene.els.values()) if (e.type === 'figure') n++; return { ...b, type: 'figure', name: `Figure ${n}`, z: this.scene.bottomZ() }; }
     return { ...b, type: 'shape', shape: t as ShapeKind, color: s.color, fill: s.fill, sw: s.sw, dash: s.dash, face: s.face };
   }
   /** Starts writing with the first line at the given spot. */
-  addText(x: number, y: number) {
-    const s = this.style, el = fit({ id: uid(), type: 'text', x, y: y - (s.fs * LINE) / 2, w: 10, h: 26, z: this.scene.topZ(), text: '', face: s.face, fs: s.fs, auto: true, ...(s.tc !== 'ink' ? { tc: s.tc } : {}) });
+  addText(x: number, y: number, tex = false) {
+    const s = this.style, el = fit({ id: uid(), type: 'text', x, y: y - (s.fs * LINE) / 2, w: 10, h: 26, z: this.scene.topZ(), text: '', face: s.face, fs: s.fs, auto: true, ...(s.tc !== 'ink' ? { tc: s.tc } : {}), ...(tex ? { tex } : {}) }), hold = {};
     this.setTool('select');
-    this.scene.change(new Map([[el.id, el]]));
+    this.scene.change(new Map([[el.id, el]]), tex ? { hold } : {});
     this.edit({ id: el.id, what: 'text' });
+    this.hold = hold;
   }
+  /** Shows the selected words as formulas, or as words again. */
+  setTex(on: boolean) {
+    this.update((e) => {
+      if (e.locked || (e.type !== 'text' && e.type !== 'shape' && e.type !== 'note') || !!e.tex === on) return null;
+      const n = { ...e };
+      if (on) { n.tex = true; if (n.type === 'text') n.auto = true; } else delete n.tex;
+      return n;
+    });
+  }
+  /** Where something is in the window. */
+  inWindow(b: Box): DOMRect | null { if (!this.root) return null; const r = this.root.getBoundingClientRect(), [x, y] = this.toScreen(b.x, b.y); return new DOMRect(r.left + x, r.top + y, b.w * this.view.k, b.h * this.view.k); }
   private downSelect(e: PointerEvent, x: number, y: number, sx: number, sy: number) {
     const add = e.shiftKey, r = 9 / this.view.k;
     const h = this.handleAt(x, y, r)?.h;
@@ -782,7 +814,7 @@ export class Engine {
     if (h.includes('e')) x1 = Math.max(x, x0 + 8);
     if (h.includes('n')) y0 = Math.min(y, y1 - 8);
     if (h.includes('s')) y1 = Math.max(y, y0 + 8);
-    const keep = shift || !one || one.type === 'image' || one.type === 'icon' || one.type === 'diagram' || one.type === 'draw';
+    const keep = shift || !one || one.type === 'image' || one.type === 'icon' || one.type === 'diagram' || one.type === 'draw' || one.type === 'text';
     if (keep && h.length === 2 && b.w && b.h) {
       const s = Math.max((x1 - x0) / b.w, (y1 - y0) / b.h);
       if (h.includes('w')) x0 = x1 - b.w * s; else x1 = x0 + b.w * s;
@@ -802,7 +834,7 @@ export class Engine {
       let n = { ...now, x: fx(e.x), y: fy(e.y), w: e.w * kx, h: e.h * ky } as El;
       if (n.type === 'line' && e.type === 'line') { n.a = [fx(e.a[0]), fy(e.a[1])]; n.b = [fx(e.b[0]), fy(e.b[1])]; if (e.bend) n.bend = [fx(e.bend[0]), fy(e.bend[1])]; }
       else if (n.type === 'draw' && e.type === 'draw') n = { ...n, pts: e.pts.map((v, i) => (i % 3 === 0 ? v * kx : i % 3 === 1 ? v * ky : v)) };
-      else if (n.type === 'text' && e.type === 'text') { if (one) n = { ...n, auto: false, h: e.h, y: e.y }; else n = { ...n, fs: Math.max(6, (e.fs ?? 20) * ky) }; }
+      else if (n.type === 'text' && e.type === 'text') { if (one && !e.tex) n = { ...n, auto: false, h: e.h, y: e.y }; else n = { ...n, fs: Math.max(6, Math.round((e.fs ?? 20) * ky * 100) / 100) }; }
       else if (n.type === 'diagram') n.k = +(((e as DiagramEl).k ?? 1) * kx).toFixed(4);
       if (rot) { const [cx, cy] = turn(middle(n), middle(b), rot); n = { ...n, x: cx - n.w / 2, y: cy - n.h / 2 }; } // the opposite side stays put
       c.set(id, n);
@@ -1042,7 +1074,7 @@ export class Engine {
     const step = e.shiftKey ? 20 : 2, arrows: Record<string, Pt> = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] };
     if (arrows[k] && this.sel.size) { this.nudge(...arrows[k]); return stop(); }
     if (this.sel.size && (e.code === 'Period' || e.code === 'Comma')) { this.rotate((e.code === 'Period' ? 1 : -1) * (e.shiftKey ? 1 : 15)); return stop(); }
-    const tools: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle', c: 'ellipse', o: 'ellipse', d: 'diamond', a: 'arrow', l: 'line', p: 'pen', t: 'text', n: 'note', f: 'figure', e: 'eraser' };
+    const tools: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle', c: 'ellipse', o: 'ellipse', d: 'diamond', a: 'arrow', l: 'line', p: 'pen', t: 'text', m: 'math', n: 'note', f: 'figure', e: 'eraser' };
     if (tools[k] && !e.shiftKey) { this.setTool(tools[k]); return stop(); }
   }
   /** Turns a flow or architecture diagram into ordinary shapes that can be edited one by one. */

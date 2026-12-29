@@ -8,7 +8,7 @@ import { ensure } from '../diagram/store.ts';
 import { PAPER, type Theme } from './colors.ts';
 import { iconsReady } from './icons.ts';
 import { opsToSvg, type Op } from './ops.ts';
-import { pictureOf } from './picture.ts';
+import { ensureFormula, isFormula, pictureOf } from './picture.ts';
 import { outer } from './scene.ts';
 import { grow, union, type Box } from './shapes.ts';
 import { boxOf } from './turn.ts';
@@ -29,7 +29,7 @@ const FONTS: [string, string, string][] = [['Patrick Hand', handUrl, '400'], ['I
 export async function toSvg(list: El[], o: ExportOpts, frame?: Box): Promise<{ svg: string; w: number; h: number }> {
   if (!list.length) throw new Error('There is nothing on the canvas to export');
   await document.fonts.ready;
-  await Promise.all(list.map((e) => (e.type === 'diagram' ? ensure(e) : null)));
+  await Promise.all(list.map((e) => (e.type === 'diagram' ? ensure(e) : isFormula(e) ? ensureFormula(e) : null)));
   const icons = new Set<string>(), images = new Set<string>();
   let faces = '';
   const scan = (ops: Op[]) => { for (const p of ops) if (p.k === 3) icons.add(p.icon); else if (p.k === 2) images.add(p.src); else if (p.k === 1) faces += p.font; };

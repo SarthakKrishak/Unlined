@@ -5,8 +5,8 @@ import { iconArt } from './icons.ts';
 import { hits, type Box } from './shapes.ts';
 import type { Theme } from './colors.ts';
 
-export interface PathOp { k: 0; d: string; fill?: string; stroke?: string; sw?: number; dash?: number[]; o?: number; dx?: number; dy?: number; b?: Box; p?: Path2D }
-export interface TextOp { k: 1; s: string; x: number; y: number; w: number; fs: number; font: string; color: string; a: 'left' | 'center' | 'right'; up?: boolean; b?: Box }
+export interface PathOp { k: 0; d: string; fill?: string; stroke?: string; sw?: number; dash?: number[]; o?: number; dx?: number; dy?: number; /** Drawn this much larger, line width included. */ z?: number; b?: Box; p?: Path2D }
+export interface TextOp { k: 1; s: string; x: number; y: number; w: number; fs: number; font: string; color: string; a: 'left' | 'center' | 'right'; up?: boolean; /** y is the line the letters stand on, not their middle. */ base?: boolean; b?: Box }
 export interface ImageOp { k: 2; src: string; x: number; y: number; w: number; h: number; b?: Box }
 export interface IconOp { k: 3; icon: string; x: number; y: number; s: number; color: string; theme: Theme; b?: Box }
 /** Lines or dots across the inside of the outline `d`. */
@@ -36,14 +36,17 @@ export function paint(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingCo
       case 0: {
         const p = (op.p ??= new Path2D(op.d));
         const shift = op.dx || op.dy;
+        if (op.z) ctx.save();
         if (shift) ctx.translate(op.dx ?? 0, op.dy ?? 0);
+        if (op.z) ctx.scale(op.z, op.z);
         if (op.o !== undefined) ctx.globalAlpha *= op.o;
         if (op.fill) { ctx.fillStyle = op.fill; ctx.fill(p, 'evenodd'); }
         if (op.stroke) {
           ctx.strokeStyle = op.stroke;
-          ctx.lineWidth = Math.max(op.sw ?? 1.5, 0.6 / scale);
+          ctx.lineWidth = Math.max(op.sw ?? 1.5, 0.6 / scale / (op.z ?? 1));
           if (op.dash && scale > 0.25) { ctx.setLineDash(op.dash); ctx.stroke(p); ctx.setLineDash([]); } else ctx.stroke(p);
         }
+        if (op.z) { ctx.restore(); break; }
         if (op.o !== undefined) ctx.globalAlpha /= op.o || 1;
         if (shift) ctx.translate(-(op.dx ?? 0), -(op.dy ?? 0));
         break;
@@ -56,13 +59,13 @@ export function paint(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingCo
           const x = op.a === 'left' ? op.x : op.a === 'center' ? op.x - op.w / 2 : op.x - op.w;
           const g = ctx.globalAlpha;
           ctx.globalAlpha = g * 0.35;
-          ctx.fillRect(x, op.y - op.fs * 0.3, op.w, op.fs * 0.45);
+          ctx.fillRect(x, op.y - op.fs * (op.base ? 0.6 : 0.3), op.w, op.fs * 0.45);
           ctx.globalAlpha = g;
           break;
         }
         if (ctx.font !== op.font) ctx.font = op.font;
         ctx.textAlign = op.a;
-        ctx.textBaseline = 'middle';
+        ctx.textBaseline = op.base ? 'alphabetic' : 'middle';
         if (op.up) { ctx.save(); ctx.translate(op.x, op.y); ctx.rotate(-Math.PI / 2); ctx.fillText(op.s, 0, 0); ctx.restore(); }
         else ctx.fillText(op.s, op.x, op.y);
         break;
@@ -114,11 +117,11 @@ export function opsToSvg(ops: Op[], hrefs: Map<string, string>): string {
     if (op.k === 0) {
       out += `<path d="${op.d}" fill="${op.fill ?? 'none'}" fill-rule="evenodd"` + (op.stroke ? ` stroke="${op.stroke}" stroke-width="${op.sw ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"` : '') +
         (op.dash ? ` stroke-dasharray="${op.dash.join(' ')}"` : '') + (op.o !== undefined ? ` opacity="${op.o}"` : '') +
-        (op.dx || op.dy ? ` transform="translate(${op.dx ?? 0} ${op.dy ?? 0})"` : '') + '/>';
+        (op.dx || op.dy || op.z ? ` transform="translate(${op.dx ?? 0} ${op.dy ?? 0})${op.z ? ` scale(${op.z})` : ''}"` : '') + '/>';
     } else if (op.k === 1) {
       const m = /^(\d+) ([\d.]+)px (.*)$/.exec(op.font);
       const anchor = op.a === 'left' ? 'start' : op.a === 'center' ? 'middle' : 'end';
-      out += `<text x="${op.x}" y="${op.y}" fill="${op.color}" font-family="${esc(m?.[3] ?? 'sans-serif')}" font-size="${op.fs}" font-weight="${m?.[1] ?? 400}" text-anchor="${anchor}" dominant-baseline="central"${op.up ? ` transform="rotate(-90 ${op.x} ${op.y})"` : ''} xml:space="preserve">${esc(op.s)}</text>`;
+      out += `<text x="${op.x}" y="${op.y}" fill="${op.color}" font-family="${esc(m?.[3] ?? 'sans-serif')}" font-size="${op.fs}" font-weight="${m?.[1] ?? 400}" text-anchor="${anchor}"${op.base ? '' : ' dominant-baseline="central"'}${op.up ? ` transform="rotate(-90 ${op.x} ${op.y})"` : ''} xml:space="preserve">${esc(op.s)}</text>`;
     } else if (op.k === 2) {
       out += `<image href="${esc(hrefs.get(op.src) ?? op.src)}" x="${op.x}" y="${op.y}" width="${op.w}" height="${op.h}" preserveAspectRatio="none"/>`;
     } else if (op.k === 4) {

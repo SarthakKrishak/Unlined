@@ -51,6 +51,7 @@ function walk(b: Block, out: string[], links: Set<string>) {
     if (b.attrs.label) out.push(String(b.attrs.label));
     if (b.attrs.page) links.add(String(b.attrs.page));
   }
+  if ((b.type === 'inlineMath' || b.type === 'blockMath') && b.attrs?.latex) { out.push(String(b.attrs.latex)); if (b.type === 'blockMath') out.push('\n'); }
   if (b.marks) for (const m of b.marks) {
     const id = pageIdFromHref(m.attrs?.href);
     if (id) links.add(id);

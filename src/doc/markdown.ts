@@ -2,6 +2,7 @@ import { getSchema } from '@tiptap/core';
 import { MarkdownManager } from '@tiptap/markdown';
 import { DOMSerializer, Node as PMNode } from '@tiptap/pm/model';
 import type { Block, El } from '../../shared/types.ts';
+import { looksLikeMaths } from '../math/words.ts';
 import { extensions } from './extensions.ts';
 
 let mgr: MarkdownManager | null = null;
@@ -49,5 +50,7 @@ export function looksLikeMarkdown(t: string): boolean {
   if (/\*\*[^*\n]+\*\*/.test(t)) n++;
   if (/\[[^\]\n]+\]\([^)\n]+\)/.test(t)) n++;
   if (/^> /m.test(t)) n++;
+  if (/^\s*(\$\$|\\\[)/m.test(t) || /\\\([^\n]+?\\\)/.test(t)) n += 2;
+  for (const m of t.matchAll(/\$([^$\n]+)\$(?!\d)/g)) if (/[\\^_=]/.test(m[1]) && looksLikeMaths(m[1])) { n += 2; break; }
   return n >= 2;
 }
