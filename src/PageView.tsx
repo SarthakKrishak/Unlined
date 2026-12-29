@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core';
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowRightLeft, Columns2, Download, Ellipsis, FileText, History as HistoryIcon, Keyboard, PanelLeft, Play, Shapes, Star, Trash } from 'lucide-react';
 import type { PageRow } from '../shared/types.ts';
 import { CanvasPane } from './canvas/CanvasPane.tsx';
@@ -9,22 +9,17 @@ import { modelOf, onLaidOut } from './diagram/store.ts';
 import { DocPane, scrollToHeading } from './doc/DocPane.tsx';
 import { duplicate, go, reveal, setMeta, trashPages } from './lib/actions.ts';
 import { addressOf, api, WEB } from './lib/api.ts';
+import { setCurrent } from './lib/current.ts';
 import { useLib, whenOnline } from './lib/library.ts';
 import { closePage, keepPlace, openPage, placeOf } from './lib/pages.ts';
 import { setPrefs, toggleSidebar, usePrefs, useSidebar, type Mode } from './lib/prefs.ts';
 import type { Session } from './lib/session.ts';
-import { ExportDialog } from './ui/Dialogs.tsx';
+import { ExportDialog } from './ui/Export.tsx';
 import { MoveDialog } from './ui/Home.tsx';
 import { askText, attempt, Btn, Menu, toast } from './ui/kit.tsx';
-const HistoryDialog = lazy(() => import('./ui/History.tsx').then((m) => ({ default: m.HistoryDialog })));
-const Present = lazy(() => import('./ui/Present.tsx').then((m) => ({ default: m.Present })));
-
-/** What the rest of the app can ask of the open page. */
-export interface PageHandle { session: Session; engine: Engine; export(): void; history(): void; present(): void; version(): void }
-let current: PageHandle | null = null;
-export const currentPage = () => current;
-// Lets the tests and anyone curious look at the open page from the console.
-(window as any).unlined = { page: currentPage, api };
+import { late } from './ui/late.tsx';
+const HistoryDialog = late(() => import('./ui/History.tsx').then((m) => m.HistoryDialog));
+const Present = late(() => import('./ui/Present.tsx').then((m) => m.Present));
 
 export function openLink(href: string) {
   if (href.startsWith('/assets/')) void addressOf(href).then((u) => window.open(u, '_blank', 'noopener,noreferrer'));
@@ -97,11 +92,7 @@ function Open({ session, engine, at, shortcuts, theme }: { session: Session; eng
   }, [id]);
 
   const saveVersion = useCallback(() => void attempt(async () => { await session.flush(); const n = await askText('Name this version', '', 'Save version'); if (n) { await api('POST', `/pages/${id}/versions`, { name: n }); toast('Version saved'); } }), [session]);
-  useEffect(() => {
-    const h: PageHandle = { session, engine, export: () => setOpen('export'), history: () => setOpen('history'), present: () => setOpen('present'), version: saveVersion };
-    current = h;
-    return () => { if (current === h) current = null; };
-  }, [session, engine]);
+  useEffect(() => setCurrent({ session, engine, export: () => setOpen('export'), history: () => setOpen('history'), present: () => setOpen('present'), version: saveVersion }), [session, engine]);
 
   const drag = (e: React.PointerEvent) => {
     const r = box.current!.getBoundingClientRect(), t = e.currentTarget as HTMLElement;

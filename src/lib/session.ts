@@ -1,16 +1,15 @@
 // One open page. Works out what changed, saves it, and never lets go of an edit until the page store has
 // confirmed that it is on disk. Edits on their way are also kept as a draft in case either side dies.
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { applyHunks, diffList, isEmptyPatch, uid } from '../../shared/content.ts';
+import { diffList, isEmptyPatch, uid } from '../../shared/content.ts';
 import type { Block, El, PageData, PageMeta, Patch } from '../../shared/types.ts';
 import { Scene } from '../canvas/scene.ts';
 import { api, ApiError } from './api.ts';
+import { recoverDraft, type Draft } from './drafts.ts';
 import { idb } from './idb.ts';
 import { onPageEvent, whenOnline } from './library.ts';
 
 export type SaveState = 'saved' | 'saving' | 'waiting' | 'offline';
-/** `next` holds what was typed while `patch` was still on its way, if the window closed right then. */
-interface Draft { patch: Patch; next?: Patch; title: string; at: number }
 /** What the store holds: its revision, its document and the editor's view of it, and its canvas. */
 interface Known { rev: number; ack: readonly PMNode[] | null; seen: readonly PMNode[] | null; els: Map<string, El> }
 
@@ -181,34 +180,4 @@ export class Session {
     clearTimeout(this.timer); clearTimeout(this.retryTimer);
     for (const f of this.off) f();
   }
-}
-
-/** Sends edits left over from a closed tab or a crash. If the page has moved on, they become a copy. */
-async function recoverDraft(id: string): Promise<string | null> {
-  const d = (await idb.get('drafts', id).catch(() => null)) as Draft | null;
-  if (!d) return null;
-  try {
-    const r = await api<{ rev: number }>('POST', `/pages/${id}/patch`, d.patch);
-    if (d.next) await api('POST', `/pages/${id}/patch`, { ...d.next, base: r.rev });
-    await idb.del('drafts', id);
-    return 'Edits that had not been saved last time were recovered.';
-  } catch (e) {
-    const status = (e as ApiError).status;
-    if (status !== 409 && status !== 404) return null; // try again next time
-    const p = await api<PageData>('GET', `/pages/${id}`).catch(() => null);
-    const steps = d.next ? [d.patch, d.next] : [d.patch], m = new Map(p?.canvas.map((x) => [x.id, x]));
-    let doc: Block[] = p?.doc ?? [];
-    try { for (const s of steps) doc = applyHunks(doc, s.doc ?? [], (b) => b); } catch { doc = steps.flatMap((s) => s.doc?.flatMap((h) => h.ins) ?? []); /* keep just the edited part */ }
-    for (const s of steps) { for (const x of s.del ?? []) m.delete(x); for (const x of s.put ?? []) m.set(x.id, x); }
-    const canvas = [...m.values()];
-    await api('POST', '/pages', { title: `${d.title} (recovered edits)`, folder: p?.folder ?? '', doc, canvas });
-    await idb.del('drafts', id);
-    return `Unsaved edits from last time no longer fit this page, so they were kept as "${d.title} (recovered edits)".`;
-  }
-}
-/** On start, rescue drafts of pages that were never reopened. */
-export async function recoverAll(open: ReadonlySet<string> = new Set()): Promise<string[]> {
-  const out: string[] = [];
-  for (const k of await idb.keys('drafts').catch(() => [])) { if (open.has(String(k))) continue; const n = await recoverDraft(String(k)).catch(() => null); if (n) out.push(n); }
-  return out;
 }

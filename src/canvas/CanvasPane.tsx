@@ -1,18 +1,21 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, ArrowUpRight, Bold, ChevronDown, Circle, Code, Copy, Diamond, Ellipsis, Eraser, Frame, Hand, ImageDown, Link2, Lock, Map as MapIcon, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, Slash, Square, StickyNote, Trash, Type, Undo2, LockOpen } from 'lucide-react';
 import type { El, LineEl, ShapeEl } from '../../shared/types.ts';
 import { SHAPES } from '../diagram/parse.ts';
+import { download } from '../lib/download.ts';
 import { LANGS } from '../lib/highlight.ts';
 import { usePrefs, setPrefs } from '../lib/prefs.ts';
 import type { Session } from '../lib/session.ts';
 import { askText, attempt, Btn, Menu, MenuList, toast, type Item } from '../ui/kit.tsx';
+import { late } from '../ui/late.tsx';
 import { COLOR_NAMES, ink, PAPER, PICK } from './colors.ts';
-import { CodePanel } from './CodePanel.tsx';
 import type { Engine, Tool } from './engine.ts';
-import { download, toPng, toSvg } from './export.ts';
+import { toPng, toSvg } from './export.ts';
 import { addImages, InsertMenu } from './InsertMenu.tsx';
 import { labelBox, lineLabelBox } from './picture.ts';
 import { fontOf, LINE } from './text.ts';
+/** Only diagrams need the code editor, so pages open without it. */
+const CodePanel = late(() => import('./CodePanel.tsx').then((m) => m.CodePanel));
 
 const useEngine = (e: Engine) => useSyncExternalStore(e.subscribe, e.version);
 const TOOLS: [Tool, any, string, string][] = [['select', MousePointer2, 'Select', 'V'], ['hand', Hand, 'Pan', 'H'], ['rectangle', Square, 'Rectangle', 'R'], ['ellipse', Circle, 'Ellipse', 'O'], ['diamond', Diamond, 'Diamond', 'D'], ['arrow', ArrowUpRight, 'Arrow', 'A'], ['line', Slash, 'Line', 'L'], ['pen', Pencil, 'Pen', 'P'], ['text', Type, 'Text', 'T'], ['note', StickyNote, 'Sticky note', 'N'], ['figure', Frame, 'Figure', 'F'], ['eraser', Eraser, 'Eraser', 'E']];
@@ -63,7 +66,7 @@ export const CanvasPane = memo(function CanvasPane({ session, engine, codeId, se
       {!readOnly && <PropBar engine={engine} openCode={setCodeId} />}
       <ZoomBar engine={engine} readOnly={readOnly} />
       {minimap && <MiniMap engine={engine} />}
-      {codeId && !readOnly && <><div className="codewrap" style={{ width: codeWidth }}><div className="codegrip" onPointerDown={(e) => { const x0 = e.clientX, w0 = codeWidth, t = e.currentTarget; t.setPointerCapture(e.pointerId); t.onpointermove = (m) => setPrefs({ codeWidth: Math.max(280, Math.min(820, w0 + x0 - m.clientX)) }); t.onpointerup = () => { t.onpointermove = t.onpointerup = null; }; }} /><CodePanel key={codeId} engine={engine} id={codeId} close={() => { setCodeId(null); root.current?.focus({ preventScroll: true }); }} /></div></>}
+      {codeId && !readOnly && <><div className="codewrap" style={{ width: codeWidth }}><div className="codegrip" onPointerDown={(e) => { const x0 = e.clientX, w0 = codeWidth, t = e.currentTarget; t.setPointerCapture(e.pointerId); t.onpointermove = (m) => setPrefs({ codeWidth: Math.max(280, Math.min(820, w0 + x0 - m.clientX)) }); t.onpointerup = () => { t.onpointermove = t.onpointerup = null; }; }} /><Suspense><CodePanel key={codeId} engine={engine} id={codeId} close={() => { setCodeId(null); root.current?.focus({ preventScroll: true }); }} /></Suspense></div></>}
       {menu && <MenuList at={menu} close={() => setMenu(null)} items={contextItems(engine, setCodeId, readOnly)} />}
     </section>
   );

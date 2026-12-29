@@ -42,13 +42,14 @@ export async function startSite() {
   const dir = path.join(root, 'dist-web');
   if (!existsSync(path.join(dir, 'index.html'))) throw new Error('Run npm run build:web first');
   const port = await freePort(), url = `http://localhost:${port}`;
-  let site = await serve(dir, port, root), tab = null;
+  const front = {};
+  let site = await serve(dir, port, root, front), tab = null;
   const app = {
-    url, web: true, port,
+    url, web: true, port, front,
     async use(ctx) { tab = await ctx.newPage(); await tab.goto(`${url}/#/trash`); await tab.waitForSelector('.home'); return tab; },
     api: (method, p, body) => tab.evaluate(([m, p, b]) => window.unlined.api(m, p, b), [method, p, body]),
     files: async () => (await app.api('GET', '/library')).pages.map((p) => `${p.folder ? `${p.folder}/` : ''}${p.title}.unlined`).sort(),
-    offline: async () => { await site.stop(); }, online: async () => { site = await serve(dir, port, root); },
+    offline: async () => { await site.stop(); }, online: async () => { site = await serve(dir, port, root, front); },
     stop: async () => { await site.stop(); },
   };
   return app;

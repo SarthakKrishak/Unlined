@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { PanelLeft } from 'lucide-react';
-import { LOOKS, type Look } from './canvas/colors.ts';
-import { currentPage, PageView } from './PageView.tsx';
+import { LOOKS, type Look, type Theme } from './canvas/colors.ts';
 import { fromTemplate, go, newFolder, newPage, reveal } from './lib/actions.ts';
-import { useLib, whenOnline } from './lib/library.ts';
 import { WEB } from './lib/api.ts';
-import { openIds } from './lib/pages.ts';
+import { currentPage } from './lib/current.ts';
+import { recoverAll } from './lib/drafts.ts';
+import { editorNow, loadEditor, loadRest } from './lib/editor.ts';
+import { useLib, whenListed, whenOnline } from './lib/library.ts';
 import { setPrefs, toggleSidebar, usePrefs, useSidebar, useTheme, type Mode } from './lib/prefs.ts';
-import { recoverAll } from './lib/session.ts';
 import { TEMPLATES } from './templates.ts';
 import { SettingsDialog, ShortcutsDialog } from './ui/Dialogs.tsx';
 import { Home } from './ui/Home.tsx';
@@ -17,6 +17,8 @@ import { Sidebar } from './ui/Sidebar.tsx';
 import { makeBackup, UpdateBar } from './ui/Storage.tsx';
 import { beforeUpdate, watchForUpdates } from './web/updates.ts';
 
+/** Resolves when the browser has nothing more pressing to do. */
+const idle = () => new Promise<void>((ok) => { if ('requestIdleCallback' in window) requestIdleCallback(() => ok(), { timeout: 1500 }); else setTimeout(ok, 200); });
 const onHash = (f: () => void) => { window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); };
 
 export function App() {
@@ -35,11 +37,11 @@ export function App() {
 
   useEffect(() => {
     // Edits that a crash or a closed window left behind are saved as soon as the server answers.
-    const run = () => void recoverAll(openIds()).then((l) => l.forEach((t) => toast(t)));
+    const run = () => void recoverAll().then((l) => l.forEach((t) => toast(t)));
     run();
     return whenOnline(run);
   }, []);
-  useEffect(() => { beforeUpdate(() => !currentPage()?.session.pending(), async () => { await currentPage()?.session.flush(); }); watchForUpdates(); }, []);
+  useEffect(() => { beforeUpdate(() => !currentPage()?.session.pending(), async () => { await currentPage()?.session.flush(); }); watchForUpdates(whenListed().then(idle).then(loadEditor).then(idle).then(loadRest)); }, []);
   const create = useCallback(() => void newPage({ folder: folder.current }), []);
   const search = useCallback(() => setOpen('palette'), []), settings = useCallback(() => setOpen('settings'), []), keys = useCallback(() => setOpen('keys'), []);
   useEffect(() => {
@@ -78,7 +80,7 @@ export function App() {
         {!online && <div className="offline" role="alert">Unlined’s local server has stopped. Keep writing: edits are held in this browser and saved when it is back.</div>}
         {!side.open && !m && <Btn className="showside" icon={PanelLeft} title="Show sidebar (Ctrl+\)" run={toggleSidebar} />}
         {wait ? <div className="waiting">{wait.error ? WEB ? <><h2>Your pages can’t be opened</h2><p>{wait.error}</p><button className="main" onClick={() => location.reload()}>Reload</button></> : <><h2>Your pages folder can’t be opened</h2><p>{wait.error}</p><p>If it is on another drive, connect it and restart Unlined, or choose a folder in Settings.</p><button className="main" onClick={settings}>Open Settings</button></> : <><h2>Reading your pages</h2><progress max={wait.total || undefined} value={wait.total ? wait.done : undefined} /><p>{wait.total ? `${wait.done.toLocaleString()} of ${wait.total.toLocaleString()}. This happens once per folder.` : 'Looking through the folder.'}</p></>}</div>
-          : m ? <PageView id={m[1]} at={m[2] ? decodeURIComponent(m[2]) : null} theme={theme} shortcuts={keys} /> : <Home route={route} />}
+          : m ? <Page id={m[1]} at={m[2] ? decodeURIComponent(m[2]) : null} theme={theme} shortcuts={keys} /> : <Home route={route} />}
       </div>
       {open === 'palette' && <Palette close={() => setOpen(null)} commands={commands} />}
       {open === 'settings' && <SettingsDialog close={() => setOpen(null)} />}
@@ -86,4 +88,14 @@ export function App() {
       <Overlays />
     </div>
   );
+}
+/** Opens at once when the editor is already here, which it is unless someone is very quick or their connection slow. */
+function Page(p: { id: string; at: string | null; theme: Theme; shortcuts(): void }) {
+  const [part, setPart] = useState(editorNow), [failed, setFailed] = useState(false);
+  useEffect(() => { let live = true; if (!part) loadEditor().then((x) => { if (live) setPart(x); }, () => { if (live) setFailed(true); }); return () => { live = false; }; }, []);
+  // Nothing is open yet, so there is nothing to lose by starting over when the connection is back.
+  useEffect(() => { if (!failed) return; const f = () => location.reload(); window.addEventListener('online', f); return () => window.removeEventListener('online', f); }, [failed]);
+  if (part) return <part.PageView {...p} />;
+  if (failed) return <main className="home"><div className="blank"><h2>The editor did not load</h2><p>Check your connection and try again. Your pages are safe.</p><button className="main" onClick={() => location.reload()}>Try again</button></div></main>;
+  return <main className="page loading" aria-busy="true"><div className="waiting late"><h2>Opening the editor</h2><progress /></div></main>;
 }

@@ -3,6 +3,7 @@ import ELK from 'elkjs/lib/elk-api.js';
 import workerUrl from 'elkjs/lib/elk-worker.min.js?url';
 import type { DiagramEl } from '../../shared/types.ts';
 import { currentLook, type Theme } from '../canvas/colors.ts';
+import { faces } from '../lib/faces.ts';
 import { idb } from '../lib/idb.ts';
 import { draw, layout, setElk, type Drawn, type Laid } from './layout.ts';
 import { parse, type Model } from './parse.ts';
@@ -56,7 +57,7 @@ export function ensure(d: Pick<DiagramEl, 'kind' | 'code'>): Promise<void> {
   let j = jobs.get(k);
   if (!j) {
     const model = modelOf(d);
-    j = document.fonts.ready.then(() => layout(model)).then(
+    j = faces(d.code).then(() => layout(model)).then(
       (laid) => { cache.set(k, { laid, model, drawn: new Map(), used: performance.now() }); },
       (err) => { cache.set(k, { model, error: String(err?.message ?? err), drawn: new Map(), used: performance.now() }); },
     ).then(() => {

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { refreshLibrary, useLib } from '../lib/library.ts';
 import { ask, canUseFolder, chooseFolder, lookAtStorage, protect, reconnectFolder, useStorage, working } from '../web/client.ts';
 import { NEWS, updateNow, useUpdate } from '../web/updates.ts';
-import { download } from '../canvas/export.ts';
+import { download } from '../lib/download.ts';
 import { attempt, Dialog, toast } from './kit.tsx';
 
 const pagesOf = (n: number) => (n === 1 ? '1 page' : `${n.toLocaleString()} pages`);

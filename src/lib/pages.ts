@@ -1,8 +1,6 @@
 // Opens and closes pages. A page that is still saving is always finished before it is opened again.
+import { closing, opened as count } from './drafts.ts';
 import { Session } from './session.ts';
-const closing = new Map<string, Promise<void>>();
-const count = new Map<string, number>();
-export const openIds = () => new Set([...count.keys(), ...closing.keys()]);
 export async function openPage(id: string): Promise<Session> {
   await closing.get(id);
   const s = await Session.open(id);

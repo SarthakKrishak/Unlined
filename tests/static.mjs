@@ -3,13 +3,15 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', woff: 'font/woff', webmanifest: 'application/manifest+json' };
-export function serve(dir, port, root) {
+/** `front` lets a test make the front page slow (ms), or put a mark in it to tell a new answer from a saved copy. */
+export function serve(dir, port, root, front = {}) {
   const rules = JSON.parse(readFileSync(path.join(root, 'vercel.json'), 'utf8')).headers.map((h) => [new RegExp(`^${h.source}$`), h.headers]);
   const s = http.createServer((q, r) => {
     const p = decodeURIComponent(new URL(q.url, 'http://x').pathname), f = path.join(dir, p === '/' ? 'index.html' : p);
     if (!f.startsWith(dir) || !existsSync(f) || !statSync(f).isFile()) { r.writeHead(404, { 'content-type': 'text/plain' }); return r.end('Not found'); }
     const h = { 'content-type': MIME[path.extname(f).slice(1)] ?? 'application/octet-stream', 'cache-control': 'public, max-age=0, must-revalidate' };
     for (const [re, l] of rules) if (re.test(p)) for (const x of l) h[x.key.toLowerCase()] = x.value;
+    if (p === '/' && (front.wait || front.mark)) return setTimeout(() => { r.writeHead(200, h); r.end(readFileSync(f, 'utf8').replace('</head>', `<meta name="test" content="${front.mark ?? ''}"></head>`)); }, front.wait ?? 0);
     r.writeHead(200, h); createReadStream(f).pipe(r);
   });
   return new Promise((ok) => s.listen(port, '127.0.0.1', () => ok({ stop: () => new Promise((d) => { s.closeAllConnections(); s.close(d); }) })));

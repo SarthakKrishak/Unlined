@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
 import { chromePath } from './browser.mjs';
 import { eq, freePort, idOf, ok, root, saved, sleep, suite, textOf } from './harness.mjs';
@@ -81,6 +82,42 @@ const copies = () => suite('Offline, updates, copies', async ({ app, open, ctx, 
   await check('nothing is ever sent to another site', async () => eq(outside, []));
 }, { web: true, allowNetwork: true });
 
+const slow = () => suite('Slow connection', async ({ app, browser, check }) => {
+  // The offline worker would answer for files that a test holds back, so a visitor without one is used first.
+  const visitor = async (o = { serviceWorkers: 'block' }) => { const c = await browser.newContext(o), p = await c.newPage(), held = []; let open = false; p.setDefaultTimeout(8000); return { c, p, hold: () => p.route(/\/build\/(PageView|markdown|picture|engine)-/, (r) => { if (open) return r.continue(); held.push(r); }), release: async () => { open = true; await Promise.all(held.splice(0).map((r) => r.continue())); }, drop: async () => { await Promise.all(held.splice(0).map((r) => r.abort())); } }; };
+  await check('the page list needs only a small part of the app', async () => {
+    const page = readFileSync(path.join(root, 'dist-web/index.html'), 'utf8'), l = [...page.matchAll(/(?:src|href)="(\/build\/[^"]+)"/g)].map((m) => m[1]), size = l.reduce((n, f) => n + gzipSync(readFileSync(path.join(root, 'dist-web', f))).length, 0) / 1024;
+    ok(l.length > 5, 'files found'); ok(size < 160, `${size.toFixed(0)} KB before the list shows`);
+  });
+  await check('the list works while the editor is still on its way, and a page opens when it arrives', async () => {
+    const v = await visitor(); await v.hold(); await v.p.goto(app.url); await v.p.waitForSelector('.cards'); await v.p.keyboard.press('Control+k'); await v.p.waitForSelector('dialog[open]'); await v.p.keyboard.press('Escape');
+    await v.p.getByRole('button', { name: 'New page' }).first().click(); await v.p.getByText('Opening the editor').waitFor(); eq(await v.p.locator('.ProseMirror').count(), 0);
+    await v.release(); await v.p.waitForSelector('.ProseMirror'); await v.p.keyboard.type('Named at once'); await v.p.keyboard.press('Enter'); await v.p.keyboard.type('and written'); await saved(v.p); await v.p.locator('.crumbs input').waitFor(); await v.c.close();
+  });
+  await check('a connection lost while the editor loads is explained, and trying again opens the page', async () => {
+    const v = await visitor(); await v.hold(); await v.p.goto(app.url); await v.p.waitForSelector('.cards'); await v.p.getByRole('button', { name: 'New page' }).first().click(); await v.p.getByText('Opening the editor').waitFor();
+    await v.drop(); await v.p.getByText('The editor did not load').waitFor(); eq(await v.p.getByText('A new version').count(), 0, 'no false news of an update:'); await v.release(); await v.p.getByRole('button', { name: 'Try again' }).click(); await v.p.waitForSelector('.ProseMirror'); await v.c.close();
+  });
+  await check('a template chosen before the editor is here still lays out its diagrams', async () => {
+    const v = await visitor(); await v.hold(); await v.p.goto(app.url); await v.p.waitForSelector('.cards'); await v.p.locator('.cards button').nth(1).click(); await sleep(300); await v.release(); await v.p.waitForSelector('.stage'); await v.p.waitForFunction(() => window.unlined.page()?.engine.scene.els.size);
+    const l = await v.p.evaluate(() => window.unlined.page().engine.scene.list.map((e) => [e.y, e.h])); for (let i = 1; i < l.length; i++) ok(l[i][0] >= l[i - 1][0] + l[i - 1][1], 'no overlap'); await v.c.close();
+  });
+  await check('edits left by a crash are brought back before the editor is here', async () => {
+    const v = await visitor(); await v.p.goto(app.url); await v.p.waitForSelector('.cards'); const make = (title, ahead) => v.p.evaluate(async ([title, ahead]) => {
+      const r = await window.unlined.api('POST', '/pages', { title, doc: [{ type: 'paragraph', content: [{ type: 'text', text: 'stored' }] }] }), d = await window.unlined.api('GET', `/pages/${r.id}`);
+      await new Promise((done, no) => { const q = indexedDB.open('unlined', 1); q.onerror = no; q.onupgradeneeded = () => { q.result.createObjectStore('drafts'); q.result.createObjectStore('layouts'); }; q.onsuccess = () => { const t = q.result.transaction('drafts', 'readwrite'); t.objectStore('drafts').put({ patch: { pid: `draft-${title}`, base: d.rev + ahead, doc: [{ at: 1, del: 0, ins: [{ type: 'paragraph', content: [{ type: 'text', text: 'left behind' }] }] }] }, title, at: Date.now() }, r.id); t.oncomplete = done; }; }); return r.id;
+    }, [title, ahead]);
+    const id = await make('Crashed', 0); await make('Moved on', 5);
+    await v.hold(); await v.p.reload(); await v.p.getByText('no longer fit this page').first().waitFor(); await sleep(400); eq(await v.p.getByText('were recovered').count(), 1, 'said once:'); eq((await v.p.evaluate(() => window.unlined.api('GET', '/library'))).pages.map((x) => x.title).sort(), ['Crashed', 'Moved on', 'Moved on (recovered edits)']); eq((await v.p.evaluate((x) => window.unlined.api('GET', `/pages/${x}`), id)).doc.map(textOf), ['stored', 'left behind']); await v.c.close();
+  });
+  await check('a slow server: the saved copy opens soon, and a reload waits for the newest', async () => {
+    const v = await visitor({}); await v.p.goto(app.url); await v.p.evaluate(async () => { await navigator.serviceWorker.ready; }); await until('the offline copy', () => v.p.evaluate(async () => { for (const k of await caches.keys()) if (await (await caches.open(k)).match('/')) return true; }));
+    app.front.wait = 2500; app.front.mark = 'new'; const mark = (p) => p.evaluate(() => document.querySelector('meta[name=test]')?.content ?? 'saved'); try {
+      const q = await v.c.newPage(), t = Date.now(); await q.goto(app.url); await q.waitForSelector('.home'); const ms = Date.now() - t; eq(await mark(q), 'saved'); ok(ms < 2300, `${ms} ms`); await q.reload(); await q.waitForSelector('.home'); eq(await mark(q), 'new');
+    } finally { app.front.wait = 0; app.front.mark = ''; } await v.c.close();
+  });
+}, { web: true });
+
 /** The whole browser is ended by force while typing, over and over, on a real profile on disk. */
 const crash = () => suite('Browser killed', async ({ app, check }) => {
   await check('browser ended by force 8 times while typing: everything shown as saved is there', async () => {
@@ -101,4 +138,4 @@ const crash = () => suite('Browser killed', async ({ app, check }) => {
     } finally { await end(); for (let i = 0; i < 20; i++) try { rmSync(dir, { recursive: true, force: true }); break; } catch { await sleep(200); } }
   });
 }, { web: true });
-export default async () => (await Promise.all([typing(), copies(), crash()])).reduce((a, b) => a + b, 0);
+export default async () => (await Promise.all([typing(), copies(), slow(), crash()])).reduce((a, b) => a + b, 0);

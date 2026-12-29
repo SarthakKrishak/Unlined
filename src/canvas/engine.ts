@@ -9,7 +9,7 @@ import { drawnOf, keyOf, onLaidOut } from '../diagram/store.ts';
 import { currentLook, ink, PAPER, PICK, type Theme } from './colors.ts';
 import { whenIconsLoad } from './icons.ts';
 import { paint, whenArtLoads } from './ops.ts';
-import { fit, linePts, pictureOf, routeLine } from './picture.ts';
+import { fit, forgetPictures, linePts, pictureOf, routeLine } from './picture.ts';
 import { distToLine, pointAlong } from './route.ts';
 import { grow, hits, rectPath, shapePath, union, type Box, type Pt } from './shapes.ts';
 import { moveEl, outer, Scene, shiftLine, type Changes } from './scene.ts';
@@ -102,7 +102,9 @@ export class Engine {
     listen('keydown', (e) => this.key(e)); listen('keyup', (e) => { if (e.code === 'Space') { this.space = false; this.cursor(); } });
     listen('contextmenu', (e) => { if (e.target !== root) return; e.preventDefault(); this.context(e); });
     this.off.push(() => ro.disconnect(), this.scene.subscribe((c, b) => this.changed(c, b)), onLaidOut((k) => this.laidOut(k)));
-    void document.fonts.ready.then(() => this.repaint());
+    // Letters of an alphabet that was not here yet change how text breaks into lines.
+    const faced = () => { forgetPictures(); this.repaint(); };
+    document.fonts.addEventListener('loadingdone', faced); this.off.push(() => document.fonts.removeEventListener('loadingdone', faced));
   }
   unmount() {
     for (const f of this.off) f();

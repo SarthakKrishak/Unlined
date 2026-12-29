@@ -22,9 +22,12 @@ async function check() {
   const r = await fetch('/version.json', { cache: 'no-store' }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
   if (r?.build && r.build !== __BUILD__) useUpdate.setState({ ready: true });
 }
-export function watchForUpdates() {
+/** The copy for offline use is several times the size of the app on screen, so it waits until `first` is done. */
+export function watchForUpdates(first: Promise<unknown>) {
+  first.catch(() => {});
   if (!WEB || !import.meta.env.PROD) return;
-  void navigator.serviceWorker?.register('/sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('Working offline is not available here:', e));
+  const keep = () => void navigator.serviceWorker?.register('/sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('Working offline is not available here:', e));
+  first.then(keep, keep);
   try {
     const seen = localStorage.getItem('unlined-news');
     if (seen && seen !== NEWS[0].id) useUpdate.setState({ news: true });
@@ -39,6 +42,6 @@ export function watchForUpdates() {
     if (useUpdate.getState().ready && away > 30 * 60_000 && settled()) return location.reload();
     if (Date.now() - last > 60_000) void check();
   });
-  // A part of the app that is loaded on demand has been replaced by a newer version.
-  window.addEventListener('vite:preloadError', (e) => { e.preventDefault(); useUpdate.setState({ ready: true }); });
+  // A part of the app that is loaded on demand is missing: perhaps a newer version has replaced it.
+  window.addEventListener('vite:preloadError', () => void check());
 }

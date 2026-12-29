@@ -1,5 +1,6 @@
 // Lets the site open without a connection. Pages are not kept here, only the app itself.
-// The site is always asked first, so a new version is used from the next time the app is opened.
+// The site is asked first, so a new version is used from the next time the app is opened. If the answer takes
+// long the saved copy opens instead, and the new version is fetched meanwhile and offered in the app.
 const BUILD = '__BUILD__', FILES = ['__FILES__'], KEEP = 3;
 const cacheName = `unlined-${BUILD}`;
 self.addEventListener('install', (e) => {
@@ -17,7 +18,9 @@ self.addEventListener('fetch', (e) => {
   if (e.request.mode === 'navigate') {
     if (u.pathname !== '/') return;
     e.respondWith((async () => {
-      const saved = newest('/'), slow = new Promise((ok) => setTimeout(ok, 3000));
+      // Someone who reloads, or presses “Update now”, wants the newest version and gets more time for it.
+      const again = e.request.isReloadNavigation || e.request.cache !== 'default';
+      const saved = newest('/'), slow = new Promise((ok) => setTimeout(ok, again ? 6000 : 1000));
       const net = fetch(e.request).then((r) => (r.ok ? r : Promise.reject(new Error(String(r.status)))));
       net.catch(() => {});
       return (await Promise.race([net.catch(() => null), slow])) ?? (await saved) ?? net;

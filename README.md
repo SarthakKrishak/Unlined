@@ -78,7 +78,7 @@ npm run dev
 
 ## Releasing an update
 
-Push to `main`. Vercel builds it with the settings in `vercel.json`. Anyone opening the site gets the new version, and open tabs notice within ten minutes and offer "Update now". To tell people what changed, add an entry at the top of `NEWS` in `src/web/updates.ts`.
+Push to `main`. Vercel builds it with the settings in `vercel.json`. Anyone opening the site gets the new version (on a slow connection the saved copy opens first and offers it), and open tabs notice within ten minutes and offer "Update now". To tell people what changed, add an entry at the top of `NEWS` in `src/web/updates.ts`.
 
 ## Credits
 

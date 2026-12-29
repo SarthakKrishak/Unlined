@@ -39,5 +39,7 @@ function live(e: LiveEvent) {
   else if (e.t === 'reset') location.replace('/');
   else if (e.by !== CLIENT) for (const f of pageSubs) f(e.id, e.rev, e.by);
 }
+/** Resolves once the list of pages is known, or after a few seconds if something is in the way. */
+export const whenListed = () => new Promise<void>((ok) => { if (useLib.getState().ready) return ok(); const off = useLib.subscribe((s) => { if (s.ready) done(); }), t = setTimeout(() => done(), 8000), done = () => { off(); clearTimeout(t); ok(); }; });
 const onlineSubs = new Set<() => void>();
 export function whenOnline(fn: () => void) { onlineSubs.add(fn); return () => { onlineSubs.delete(fn); }; }

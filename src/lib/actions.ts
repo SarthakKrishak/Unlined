@@ -5,8 +5,6 @@ import { protect } from '../web/client.ts';
 import { api, WEB } from './api.ts';
 import { setPrefs, usePrefs } from './prefs.ts';
 import { putPage, refreshLibrary, useLib } from './library.ts';
-import { fit } from '../canvas/picture.ts';
-import { ensure } from '../diagram/store.ts';
 import type { Template } from '../templates.ts';
 
 export const go = (hash: string) => { location.hash = hash; };
@@ -16,9 +14,14 @@ export async function newPage(o: { title?: string; folder?: string; doc?: Block[
 /** Lays the template's diagrams out first, so they are placed by their real size and never overlap. */
 export async function fromTemplate(t: Template, folder = '') {
   const p = t.make();
-  await Promise.all(p.canvas.map((e) => (e.type === 'diagram' ? ensure(e) : null)));
-  let y = 0;
-  p.canvas = p.canvas.map((e) => { const n = { ...fit(e), y }; y += n.h + 90; return n; });
+  if (p.canvas.length) {
+    const parts = await attempt(() => Promise.all([import('../diagram/store.ts'), import('../canvas/picture.ts')]));
+    if (!parts) return;
+    const [{ ensure }, { fit }] = parts;
+    await Promise.all(p.canvas.map((e) => (e.type === 'diagram' ? ensure(e) : null)));
+    let y = 0;
+    p.canvas = p.canvas.map((e) => { const n = { ...fit(e), y }; y += n.h + 90; return n; });
+  }
   return newPage({ ...p, folder });
 }
 export const setMeta = (id: string, m: Partial<Pick<PageRow, 'title' | 'folder' | 'favorite' | 'archived'>>) => attempt(async () => { const p = await api<PageRow>('POST', `/pages/${id}/meta`, m); putPage(p); return p; });
