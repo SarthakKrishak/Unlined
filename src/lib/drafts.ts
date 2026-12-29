@@ -10,18 +10,37 @@ export interface Draft { patch: Patch; next?: Patch; title: string; at: number }
 /** Pages that are open, and pages that are still saving after they were closed. */
 export const opened = new Map<string, number>(), closing = new Map<string, Promise<void>>();
 
+// Several tabs may come back at the same moment, and each would send the same leftover edit. The browser's
+// locks let one do it. They end by themselves when a tab closes or crashes.
+const lockOf = (id: string) => `unlined-page-${id}`;
+/** Tells the other tabs that this page is open here, so its unsaved edits are taken care of. Returns how to end that. */
+export function holdPage(id: string): () => void {
+  if (!navigator.locks) return () => {};
+  let end!: () => void; const open = new Promise<void>((ok) => { end = ok; }), stop = new AbortController();
+  navigator.locks.request(lockOf(id), { mode: 'shared', signal: stop.signal }, () => open).catch(() => {});
+  return () => { end(); stop.abort(); };
+}
+/** Runs `fn` once no tab has the page open and no other tab is doing the same. After a moment it gives up: then
+ *  another tab is looking after the page. The moment is for a tab that is just being reloaded. */
+async function alone<T>(id: string, fn: () => Promise<T>): Promise<T | null> {
+  if (!navigator.locks) return fn();
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 1500); let mine = false;
+  try { return await navigator.locks.request(lockOf(id), { signal: stop.signal }, () => { mine = true; clearTimeout(t); return fn(); }); } catch (e) { if (mine) throw e; return null; } finally { clearTimeout(t); }
+}
+
 const busy = new Map<string, Promise<string | null>>();
+const left = (id: string): Promise<Draft | null> => idb.get('drafts', id).catch(() => null);
 /** Sends edits left over from a closed tab or a crash. If the page has moved on, they become a copy.
  *  Opening the app and opening the page can both ask for this. It happens once, and only the first is told. */
 export function recoverDraft(id: string): Promise<string | null> {
   const now = busy.get(id);
   if (now) return now.then(() => null, () => null);
-  const p = recover(id).finally(() => busy.delete(id));
+  const p = left(id).then((d) => (d ? alone(id, () => recover(id)) : null)).finally(() => busy.delete(id));
   busy.set(id, p);
   return p;
 }
 async function recover(id: string): Promise<string | null> {
-  const d = (await idb.get('drafts', id).catch(() => null)) as Draft | null;
+  const d = await left(id); // again, because another tab may have dealt with it meanwhile
   if (!d) return null;
   try {
     const r = await api<{ rev: number }>('POST', `/pages/${id}/patch`, d.patch);

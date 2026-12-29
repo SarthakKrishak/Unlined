@@ -24,11 +24,17 @@ export default () => suite('Safety', async ({ app, open, ctx, check }) => {
   const all = async () => (await Promise.all((await app.api('GET', '/library')).pages.map((x) => app.api('GET', `/pages/${x.id}`)))).map((d) => d.doc.map(textOf).join('|'));
   const fresh = async () => { const q = await open(); await q.keyboard.press('Control+Alt+n'); await q.waitForSelector('.ProseMirror'); await q.locator('.ProseMirror').click(); return [q, await idOf(q)]; };
   const outside = async (i, text) => { const d = await app.api('GET', `/pages/${i}`); await app.api('POST', `/pages/${i}/patch`, { pid: `${text}${i}`, base: d.rev, doc: [{ at: d.doc.length, del: 0, ins: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }] }); };
+  const titles = async () => (await app.api('GET', '/library')).pages.map((x) => `${x.title}#${x.id.slice(0, 4)}`).sort().join(', ');
   await check('stored, but the answer is lost: typing goes on in the same page', async () => {
-    const [q, i] = await fresh(), before = (await all()).length; await q.keyboard.type('ONE '); await saved(q); let lose = 2;
-    await q.route('**/patch', async (r) => { if (lose-- > 0) { await r.fetch(); return r.abort(); } return r.continue(); });
-    await q.keyboard.type('TWO '); await sleep(420); await q.keyboard.type('THREE '); await sleep(700); await q.keyboard.type('FOUR'); await saved(q); eq((await app.api('GET', `/pages/${i}`)).doc.map(textOf), ['ONE TWO THREE FOUR']); eq((await all()).length, before, 'no copy was needed:');
-    lose = 1; await q.keyboard.type(' FIVE '); await sleep(420); await q.keyboard.type('SIX'); await app.kill(); await sleep(500); await q.close({ runBeforeUnload: false }); await app.start(); const again = await open(`#/p/${i}`); await again.waitForSelector('.ProseMirror'); await sleep(500); eq((await app.api('GET', `/pages/${i}`)).doc.map(textOf), ['ONE TWO THREE FOUR FIVE SIX']); eq((await all()).length, before, 'still no copy:'); await again.close();
+    const [q, i] = await fresh(), before = await titles(); await q.keyboard.type('ONE '); await saved(q); let lose = 2;
+    await q.route('**/patch', async (r) => { if (lose-- > 0) { await r.fetch().catch(() => {}); /* the server may be gone by then */ return r.abort(); } return r.continue(); });
+    await q.keyboard.type('TWO '); await sleep(420); await q.keyboard.type('THREE '); await sleep(700); await q.keyboard.type('FOUR'); await saved(q); eq((await app.api('GET', `/pages/${i}`)).doc.map(textOf), ['ONE TWO THREE FOUR']); eq(await titles(), before, 'no copy was needed:');
+    lose = 1; await q.keyboard.type(' FIVE '); await sleep(420); await q.keyboard.type('SIX'); await app.kill(); await sleep(500); await q.close({ runBeforeUnload: false }); await app.start(); const again = await open(`#/p/${i}`); await again.waitForSelector('.ProseMirror'); await sleep(500); eq((await app.api('GET', `/pages/${i}`)).doc.map(textOf), ['ONE TWO THREE FOUR FIVE SIX']); eq(await titles(), before, 'still no copy:'); await again.close();
+  });
+  await check('typed with the server down while more tabs are open: saved once, by the tab it was typed in', async () => {
+    const [q, i] = await fresh(), others = [await open(), await open()], before = await titles(); await q.keyboard.type('up '); await saved(q);
+    for (let k = 0; k < 3; k++) { await app.kill(); await q.keyboard.type(`down${k} `); await sleep(500); await q.keyboard.type(`more${k} `); await app.start(); await q.waitForFunction(() => { const s = window.unlined.page().session; return s.state === 'saved' && !s.pending(); }, null, { timeout: 20000 }); await sleep(300); }
+    eq((await app.api('GET', `/pages/${i}`)).doc.map(textOf).join('').trim(), 'up down0 more0 down1 more1 down2 more2'); eq(await titles(), before, 'no copy:'); for (const x of [q, ...others]) await x.close();
   });
   await check('typing while a change from elsewhere is loading: both are kept', async () => {
     // Slow answers, so that there is always something typed during each step of putting it right.

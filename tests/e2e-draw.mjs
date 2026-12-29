@@ -35,6 +35,11 @@ export default (web) => suite('Drawing', async ({ app, open, check }) => {
     await p.keyboard.press('a'); await drag([330, 180], [470, 270]); let l = await last(); eq([l.from ?? null, l.to ?? null, l.route], [null, null, 'straight']); await p.keyboard.press('Control+z');
     await p.keyboard.press('a'); await drag([400, 220], [800, 420]); l = await last(); ok(l.from && l.to, 'attached to both'); eq(l.route, 'elbow'); await clear();
   });
+  await check('a pen stroke stays whole where it crosses itself, while drawing and after', async () => {
+    const eight = (t) => at(500 + 150 * Math.sin(t * 6.283), 300 + 70 * Math.sin(t * 12.566)); /** Paper in the middle of the crossing, and next to it. */ const gaps = async () => [await inked(500, 300, 3), await inked(500, 240, 3)];
+    await p.keyboard.press('p'); await p.evaluate(() => { window.unlined.page().engine.style.penSw = 8; }); await p.mouse.move(...eight(0.1)); await p.mouse.down(); for (let i = 1; i <= 100; i++) await p.mouse.move(...eight(0.1 + i / 100)); await sleep(80); const during = await gaps(); await p.mouse.up(); await sleep(120); const after = await gaps();
+    ok(during[0] >= 34 && after[0] >= 34, `the crossing is filled: ${during[0]}, then ${after[0]} of 36`); eq([during[1], after[1]], [0, 0], 'and nothing is painted beside it'); await p.evaluate(() => { window.unlined.page().engine.style.penSw = 3; }); await p.keyboard.press('Escape'); await clear();
+  });
   await check('writing shows one frame only', async () => {
     await p.mouse.dblclick(...at(400, 250)); await p.waitForSelector('.inline.text'); await p.keyboard.type('Good morning');
     eq(await p.evaluate(() => { const s = getComputedStyle(document.querySelector('.inline')); return [s.outlineStyle, s.borderTopWidth, s.boxShadow]; }), ['none', '0px', 'none']);

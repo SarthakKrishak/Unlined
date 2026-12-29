@@ -103,7 +103,7 @@ function build(el: El, theme: Theme): Op[] {
     case 'draw': {
       const pts: number[][] = [];
       for (let i = 0; i < el.pts.length; i += 3) pts.push([el.pts[i], el.pts[i + 1], el.pts[i + 2]]);
-      return [{ k: 0, d: strokePath(pts, el.sw), fill: ink(el.color, theme).line }];
+      return [{ k: 0, d: strokePath(pts, el.sw), fill: ink(el.color, theme).line, over: true }];
     }
     case 'line': return lineOps(el, theme);
     case 'figure': {

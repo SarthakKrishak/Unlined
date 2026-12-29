@@ -24,7 +24,7 @@ export function mathOps(m: Maths, fs: number, x: number, y: number, color: strin
   let p = paths.get(m);
   if (!p) paths.set(m, (p = typeof Path2D === 'undefined' ? [] : m.shapes.map((s) => new Path2D(s.d))));
   return [
-    ...m.shapes.map((s, i): Op => ({ k: 0, d: s.d, p: p[i], z, dx: x, dy, ...(s.sw ? { stroke: s.c ?? color, sw: s.sw } : { fill: s.c ?? color }) })),
+    ...m.shapes.map((s, i): Op => ({ k: 0, d: s.d, p: p[i], z, dx: x, dy, ...(s.sw ? { stroke: s.c ?? color, sw: s.sw } : { fill: s.c ?? color, over: true }) })),
     ...m.letters.map((t): Op => ({ k: 1, s: t.s, x: x + t.x * z, y: dy + t.y * z, w: t.w * z, fs: t.fs * z, font: `${t.bold ? 700 : 400} ${+(t.fs * z).toFixed(2)}px serif`, color: t.c ?? color, a: 'left', base: true })),
   ];
 }

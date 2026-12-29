@@ -5,7 +5,7 @@ import { diffList, isEmptyPatch, uid } from '../../shared/content.ts';
 import type { Block, El, PageData, PageMeta, PageRow, Patch } from '../../shared/types.ts';
 import { Scene } from '../canvas/scene.ts';
 import { api, ApiError } from './api.ts';
-import { recoverDraft, type Draft } from './drafts.ts';
+import { holdPage, recoverDraft, type Draft } from './drafts.ts';
 import { idb } from './idb.ts';
 import { onPageEvent, whenOnline } from './library.ts';
 
@@ -42,7 +42,7 @@ export class Session {
     const leave = (e: Event) => { this.leaving = e.type === 'pagehide' || document.visibilityState === 'hidden'; if (this.leaving) void this.flush(true); };
     const unload = (e: BeforeUnloadEvent) => { if (this.pending()) { void this.flush(true); if (this.state === 'offline') e.preventDefault(); } };
     document.addEventListener('visibilitychange', leave); window.addEventListener('pagehide', leave); window.addEventListener('beforeunload', unload);
-    this.off.push(() => { document.removeEventListener('visibilitychange', leave); window.removeEventListener('pagehide', leave); window.removeEventListener('beforeunload', unload); });
+    this.off.push(holdPage(this.id), () => { document.removeEventListener('visibilitychange', leave); window.removeEventListener('pagehide', leave); window.removeEventListener('beforeunload', unload); });
   }
 
   static async open(id: string): Promise<Session> {

@@ -1,9 +1,18 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { eq, idOf, ok, saved, sleep, suite } from './harness.mjs';
-export default (web) => suite('Library', async ({ app, open, check }) => {
+import { eq, idOf, ok, saved, sleep, suite, textOf } from './harness.mjs';
+export default (web) => suite('Library', async ({ app, open, ctx, check }) => {
   const p = await open();
   const dialog = async (text, btn) => { await p.locator('dialog[open] input').fill(text); await p.locator('dialog[open]').getByRole('button', { name: btn }).click(); await p.waitForSelector('dialog[open]', { state: 'detached' }); };
+  await check('several tabs coming back at once rescue a leftover edit once', async () => {
+    const para = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+    for (let k = 0; k < 6; k++) {
+      const { id } = await app.api('POST', '/pages', { title: 'Left over', doc: [para('one')] }), { rev } = await app.api('GET', `/pages/${id}`);
+      await p.evaluate(([id, d]) => new Promise((ok) => { const r = indexedDB.open('unlined', 1); r.onsuccess = () => { const t = r.result.transaction('drafts', 'readwrite'); t.objectStore('drafts').put(d, id); t.oncomplete = () => { r.result.close(); ok(); }; }; }), [id, { title: 'Left over', at: 1, patch: { pid: `a${k}`, base: rev, doc: [{ at: 1, del: 0, ins: [para('two')] }] }, next: { pid: `b${k}`, base: rev + 1, doc: [{ at: 2, del: 0, ins: [para('three')] }] } }]);
+      const tabs = await Promise.all([1, 2, 3].map(() => ctx.newPage())); await Promise.all(tabs.map((t, i) => t.goto(`${app.url}/?${i}#/${i === 2 ? `p/${id}` : ''}`))); await tabs[2].waitForFunction(() => document.querySelector('.ProseMirror')?.textContent === 'onetwothree');
+      eq((await app.api('GET', `/pages/${id}`)).doc.map(textOf), ['one', 'two', 'three']); eq((await app.api('GET', '/library')).pages.map((x) => x.title), ['Left over'], 'no copy:'); await Promise.all(tabs.map((t) => t.close())); await app.api('DELETE', `/pages/${id}`);
+    }
+  });
   await check('every template opens with its diagrams apart', async () => {
     for (const t of ['Design proposal', 'System overview', 'Data model', 'Process map', 'Meeting notes', 'Runbook']) { await p.keyboard.press('Control+k'); await p.keyboard.type(`template: ${t}`); await p.waitForSelector('.palette [role=option]'); await p.keyboard.press('Enter'); await p.waitForFunction((x) => window.unlined.page()?.session.meta.title.startsWith(x.slice(0, 7)), t.replace('notes', '').trim()); await p.waitForSelector('.ProseMirror'); }
     eq((await app.api('GET', '/library')).pages.length, 6); const s = (await app.api('GET', '/library')).pages.find((x) => x.title === 'System overview'), c = (await app.api('GET', `/pages/${s.id}`)).canvas; ok(c[1].y >= c[0].y + c[0].h + 40, 'no overlap');

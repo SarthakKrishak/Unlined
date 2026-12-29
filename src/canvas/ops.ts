@@ -5,7 +5,7 @@ import { iconArt } from './icons.ts';
 import { hits, type Box } from './shapes.ts';
 import type { Theme } from './colors.ts';
 
-export interface PathOp { k: 0; d: string; fill?: string; stroke?: string; sw?: number; dash?: number[]; o?: number; dx?: number; dy?: number; /** Drawn this much larger, line width included. */ z?: number; b?: Box; p?: Path2D }
+export interface PathOp { k: 0; d: string; fill?: string; /** Filled where it lies over itself, too. Otherwise that would be a hole. */ over?: boolean; stroke?: string; sw?: number; dash?: number[]; o?: number; dx?: number; dy?: number; /** Drawn this much larger, line width included. */ z?: number; b?: Box; p?: Path2D }
 export interface TextOp { k: 1; s: string; x: number; y: number; w: number; fs: number; font: string; color: string; a: 'left' | 'center' | 'right'; up?: boolean; /** y is the line the letters stand on, not their middle. */ base?: boolean; b?: Box }
 export interface ImageOp { k: 2; src: string; x: number; y: number; w: number; h: number; b?: Box }
 export interface IconOp { k: 3; icon: string; x: number; y: number; s: number; color: string; theme: Theme; b?: Box }
@@ -40,7 +40,7 @@ export function paint(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingCo
         if (shift) ctx.translate(op.dx ?? 0, op.dy ?? 0);
         if (op.z) ctx.scale(op.z, op.z);
         if (op.o !== undefined) ctx.globalAlpha *= op.o;
-        if (op.fill) { ctx.fillStyle = op.fill; ctx.fill(p, 'evenodd'); }
+        if (op.fill) { ctx.fillStyle = op.fill; ctx.fill(p, op.over ? 'nonzero' : 'evenodd'); }
         if (op.stroke) {
           ctx.strokeStyle = op.stroke;
           ctx.lineWidth = Math.max(op.sw ?? 1.5, 0.6 / scale / (op.z ?? 1));
@@ -115,7 +115,7 @@ export function opsToSvg(ops: Op[], hrefs: Map<string, string>): string {
   let out = '';
   for (const op of ops) {
     if (op.k === 0) {
-      out += `<path d="${op.d}" fill="${op.fill ?? 'none'}" fill-rule="evenodd"` + (op.stroke ? ` stroke="${op.stroke}" stroke-width="${op.sw ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"` : '') +
+      out += `<path d="${op.d}" fill="${op.fill ?? 'none'}" fill-rule="${op.over ? 'nonzero' : 'evenodd'}"` + (op.stroke ? ` stroke="${op.stroke}" stroke-width="${op.sw ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"` : '') +
         (op.dash ? ` stroke-dasharray="${op.dash.join(' ')}"` : '') + (op.o !== undefined ? ` opacity="${op.o}"` : '') +
         (op.dx || op.dy || op.z ? ` transform="translate(${op.dx ?? 0} ${op.dy ?? 0})${op.z ? ` scale(${op.z})` : ''}"` : '') + '/>';
     } else if (op.k === 1) {
