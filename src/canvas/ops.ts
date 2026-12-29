@@ -1,0 +1,117 @@
+// Everything on the canvas becomes a short list of drawing operations. The same list is painted to
+// the screen, to a PNG and to an SVG, so exports always match what you see.
+import { setSrc } from '../lib/api.ts';
+import { iconArt } from './icons.ts';
+import { hits, type Box } from './shapes.ts';
+import type { Theme } from './colors.ts';
+
+export interface PathOp { k: 0; d: string; fill?: string; stroke?: string; sw?: number; dash?: number[]; o?: number; dx?: number; dy?: number; b?: Box; p?: Path2D }
+export interface TextOp { k: 1; s: string; x: number; y: number; w: number; fs: number; font: string; color: string; a: 'left' | 'center' | 'right'; up?: boolean; b?: Box }
+export interface ImageOp { k: 2; src: string; x: number; y: number; w: number; h: number; b?: Box }
+export interface IconOp { k: 3; icon: string; x: number; y: number; s: number; color: string; theme: Theme; b?: Box }
+export type Op = PathOp | TextOp | ImageOp | IconOp;
+
+const images = new Map<string, HTMLImageElement>();
+let onReady: () => void = () => {};
+export function whenArtLoads(fn: () => void) { onReady = fn; }
+export function getImage(src: string): HTMLImageElement | null {
+  let i = images.get(src);
+  if (!i) {
+    i = new Image();
+    i.decoding = 'async';
+    i.onload = () => onReady();
+    setSrc(i, src);
+    images.set(src, i);
+  }
+  return i.complete && i.naturalWidth ? i : null;
+}
+
+/** Paints operations. `scale` is device pixels per unit and decides how much detail is worth drawing. */
+export function paint(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, ops: Op[], scale: number, view?: Box) {
+  for (const op of ops) {
+    if (view && op.b && !hits(op.b, view)) continue;
+    switch (op.k) {
+      case 0: {
+        const p = (op.p ??= new Path2D(op.d));
+        const shift = op.dx || op.dy;
+        if (shift) ctx.translate(op.dx ?? 0, op.dy ?? 0);
+        if (op.o !== undefined) ctx.globalAlpha *= op.o;
+        if (op.fill) { ctx.fillStyle = op.fill; ctx.fill(p, 'evenodd'); }
+        if (op.stroke) {
+          ctx.strokeStyle = op.stroke;
+          ctx.lineWidth = Math.max(op.sw ?? 1.5, 0.6 / scale);
+          if (op.dash && scale > 0.25) { ctx.setLineDash(op.dash); ctx.stroke(p); ctx.setLineDash([]); } else ctx.stroke(p);
+        }
+        if (op.o !== undefined) ctx.globalAlpha /= op.o || 1;
+        if (shift) ctx.translate(-(op.dx ?? 0), -(op.dy ?? 0));
+        break;
+      }
+      case 1: {
+        const px = op.fs * scale;
+        if (px < 1.6) break;
+        ctx.fillStyle = op.color;
+        if (px < 4.5 && !op.up) { // too small to read: a bar costs far less than glyphs
+          const x = op.a === 'left' ? op.x : op.a === 'center' ? op.x - op.w / 2 : op.x - op.w;
+          const g = ctx.globalAlpha;
+          ctx.globalAlpha = g * 0.35;
+          ctx.fillRect(x, op.y - op.fs * 0.3, op.w, op.fs * 0.45);
+          ctx.globalAlpha = g;
+          break;
+        }
+        if (ctx.font !== op.font) ctx.font = op.font;
+        ctx.textAlign = op.a;
+        ctx.textBaseline = 'middle';
+        if (op.up) { ctx.save(); ctx.translate(op.x, op.y); ctx.rotate(-Math.PI / 2); ctx.fillText(op.s, 0, 0); ctx.restore(); }
+        else ctx.fillText(op.s, op.x, op.y);
+        break;
+      }
+      case 2: {
+        const img = getImage(op.src);
+        if (img) ctx.drawImage(img, op.x, op.y, op.w, op.h);
+        else { ctx.fillStyle = 'rgba(128,140,136,.16)'; ctx.fillRect(op.x, op.y, op.w, op.h); }
+        break;
+      }
+      case 3: {
+        const art = iconArt(op.icon, op.color, op.theme);
+        if (!art || op.s * scale < 3) break;
+        ctx.save();
+        ctx.translate(op.x, op.y);
+        ctx.scale(op.s / 24, op.s / 24);
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        for (const l of art) {
+          const p = (l.p ??= new Path2D(l.d));
+          if (l.m) { ctx.save(); ctx.translate(l.m[0], l.m[1]); ctx.scale(l.m[2], l.m[2]); }
+          if (l.fill) { ctx.fillStyle = l.fill; ctx.fill(p); }
+          if (l.stroke) { ctx.strokeStyle = l.stroke; ctx.lineWidth = l.sw ?? 2; ctx.stroke(p); }
+          if (l.m) ctx.restore();
+        }
+        ctx.restore();
+        break;
+      }
+    }
+  }
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export function opsToSvg(ops: Op[], hrefs: Map<string, string>): string {
+  let out = '';
+  for (const op of ops) {
+    if (op.k === 0) {
+      out += `<path d="${op.d}" fill="${op.fill ?? 'none'}" fill-rule="evenodd"` + (op.stroke ? ` stroke="${op.stroke}" stroke-width="${op.sw ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"` : '') +
+        (op.dash ? ` stroke-dasharray="${op.dash.join(' ')}"` : '') + (op.o !== undefined ? ` opacity="${op.o}"` : '') +
+        (op.dx || op.dy ? ` transform="translate(${op.dx ?? 0} ${op.dy ?? 0})"` : '') + '/>';
+    } else if (op.k === 1) {
+      const m = /^(\d+) ([\d.]+)px (.*)$/.exec(op.font);
+      const anchor = op.a === 'left' ? 'start' : op.a === 'center' ? 'middle' : 'end';
+      out += `<text x="${op.x}" y="${op.y}" fill="${op.color}" font-family="${esc(m?.[3] ?? 'sans-serif')}" font-size="${op.fs}" font-weight="${m?.[1] ?? 400}" text-anchor="${anchor}" dominant-baseline="central"${op.up ? ` transform="rotate(-90 ${op.x} ${op.y})"` : ''} xml:space="preserve">${esc(op.s)}</text>`;
+    } else if (op.k === 2) {
+      out += `<image href="${esc(hrefs.get(op.src) ?? op.src)}" x="${op.x}" y="${op.y}" width="${op.w}" height="${op.h}" preserveAspectRatio="none"/>`;
+    } else {
+      const art = iconArt(op.icon, op.color, op.theme);
+      if (!art) continue;
+      out += `<g transform="translate(${op.x} ${op.y}) scale(${op.s / 24})" stroke-linecap="round" stroke-linejoin="round">` + art.map((l) =>
+        `<path d="${l.d}" fill="${l.fill ?? 'none'}"${l.stroke ? ` stroke="${l.stroke}" stroke-width="${l.sw ?? 2}"` : ''}${l.m ? ` transform="translate(${l.m[0]} ${l.m[1]}) scale(${l.m[2]})"` : ''}/>`).join('') + '</g>';
+    }
+  }
+  return out;
+}

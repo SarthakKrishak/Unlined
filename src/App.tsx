@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { PanelLeft } from 'lucide-react';
+import type { Theme } from './canvas/colors.ts';
+import { currentPage, PageView } from './PageView.tsx';
+import { fromTemplate, go, newFolder, newPage, reveal } from './lib/actions.ts';
+import { useLib, whenOnline } from './lib/library.ts';
+import { WEB } from './lib/api.ts';
+import { openIds } from './lib/pages.ts';
+import { setPrefs, toggleSidebar, usePrefs, useSidebar, type Mode } from './lib/prefs.ts';
+import { recoverAll } from './lib/session.ts';
+import { TEMPLATES } from './templates.ts';
+import { SettingsDialog, ShortcutsDialog } from './ui/Dialogs.tsx';
+import { Home } from './ui/Home.tsx';
+import { Btn, Overlays, toast } from './ui/kit.tsx';
+import { Palette, type Command } from './ui/Palette.tsx';
+import { Sidebar } from './ui/Sidebar.tsx';
+import { makeBackup, UpdateBar } from './ui/Storage.tsx';
+import { beforeUpdate, watchForUpdates } from './web/updates.ts';
+
+const onHash = (f: () => void) => { window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); };
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const onDark = (f: () => void) => { dark.addEventListener('change', f); return () => dark.removeEventListener('change', f); };
+
+export function App() {
+  const route = useSyncExternalStore(onHash, () => location.hash || '#/'), system = useSyncExternalStore(onDark, () => dark.matches);
+  const prefs = usePrefs(), side = useSidebar(), online = useLib((s) => s.online), wait = useLib((s) => s.wait);
+  const theme: Theme = prefs.theme === 'system' ? (system ? 'dark' : 'light') : prefs.theme;
+  const [open, setOpen] = useState<'palette' | 'settings' | 'keys' | null>(null);
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  const m = /^#\/p\/([^?]+)(?:\?at=(.*))?$/.exec(route);
+  const folder = useRef('');
+  folder.current = route.startsWith('#/f/') ? decodeURIComponent(route.slice(4)) : m ? (useLib.getState().pages.get(m[1])?.folder ?? '') : '';
+
+  useEffect(() => {
+    // Edits that a crash or a closed window left behind are saved as soon as the server answers.
+    const run = () => void recoverAll(openIds()).then((l) => l.forEach((t) => toast(t)));
+    run();
+    return whenOnline(run);
+  }, []);
+  useEffect(() => { beforeUpdate(() => !currentPage()?.session.pending(), async () => { await currentPage()?.session.flush(); }); watchForUpdates(); }, []);
+  const create = useCallback(() => void newPage({ folder: folder.current }), []);
+  const search = useCallback(() => setOpen('palette'), []), settings = useCallback(() => setOpen('settings'), []), keys = useCallback(() => setOpen('keys'), []);
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), page = currentPage(), blocked = !!document.querySelector('dialog[open], .present');
+      const hit = () => { e.preventDefault(); e.stopPropagation(); };
+      if (blocked) { if (mod && k === 's') hit(); return; }
+      if (mod && !e.shiftKey && !e.altKey && k === 'k') { hit(); setOpen('palette'); }
+      else if (mod && k === '\\') { hit(); toggleSidebar(); }
+      else if (mod && e.altKey && (k === 'n' || e.code === 'KeyN')) { hit(); create(); }
+      else if (mod && !e.altKey && k === 's' && !e.shiftKey) { hit(); page?.version(); }
+      else if (mod && e.shiftKey && k === 'e' && page) { hit(); page.export(); }
+      else if (e.altKey && !mod && /^Digit[123]$/.test(e.code)) { hit(); setPrefs({ mode: (['doc', 'both', 'canvas'] as Mode[])[+e.code[5] - 1] }); }
+      else if (e.key === '?' && !(e.target as HTMLElement).closest('input, textarea, select, [contenteditable=true]')) { hit(); setOpen('keys'); }
+    };
+    window.addEventListener('keydown', f);
+    return () => window.removeEventListener('keydown', f);
+  }, []);
+  const commands = useMemo<Command[]>(() => {
+    const p = currentPage();
+    return open !== 'palette' ? [] : [
+      { label: 'New page', keys: 'Ctrl Alt N', run: create },
+      ...(p ? [{ label: 'Export this page', keys: 'Ctrl Shift E', run: p.export }, { label: 'Version history', run: p.history }, { label: 'Save a named version', keys: 'Ctrl S', run: p.version }, { label: 'Present', run: p.present }, { label: 'Show document only', keys: 'Alt 1', run: () => setPrefs({ mode: 'doc' }) }, { label: 'Show document and canvas', keys: 'Alt 2', run: () => setPrefs({ mode: 'both' }) }, { label: 'Show canvas only', keys: 'Alt 3', run: () => setPrefs({ mode: 'canvas' }) }] : []),
+      ...TEMPLATES.slice(1).map((t) => ({ label: `New page from template: ${t.name}`, run: () => void fromTemplate(t, folder.current) })),
+      { label: 'New folder', run: () => void newFolder() }, { label: 'Go to all pages', run: () => go('#/') }, { label: 'Go to starred', run: () => go('#/starred') }, { label: 'Go to archive', run: () => go('#/archive') }, { label: 'Go to trash', run: () => go('#/trash') },
+      { label: theme === 'dark' ? 'Use light appearance' : 'Use dark appearance', run: () => setPrefs({ theme: theme === 'dark' ? 'light' : 'dark' }) }, WEB ? { label: 'Download a backup', run: () => void makeBackup() } : { label: 'Open the pages folder', run: () => void reveal() }, { label: 'Settings', run: () => setOpen('settings') }, { label: 'Keyboard shortcuts', keys: '?', run: () => setOpen('keys') },
+    ];
+  }, [open, theme]);
+  return (
+    <div className="app" data-side={side.open || undefined}>
+      {side.open && side.over && <div className="scrim" onClick={toggleSidebar} />}
+      {side.open && <Sidebar route={route} search={search} settings={settings} />}
+      <div className="body">
+        {WEB && <UpdateBar />}
+        {!online && <div className="offline" role="alert">Unlined’s local server has stopped. Keep writing: edits are held in this browser and saved when it is back.</div>}
+        {!side.open && !m && <Btn className="showside" icon={PanelLeft} title="Show sidebar (Ctrl+\)" run={toggleSidebar} />}
+        {wait ? <div className="waiting">{wait.error ? WEB ? <><h2>Your pages can’t be opened</h2><p>{wait.error}</p><button className="main" onClick={() => location.reload()}>Reload</button></> : <><h2>Your pages folder can’t be opened</h2><p>{wait.error}</p><p>If it is on another drive, connect it and restart Unlined, or choose a folder in Settings.</p><button className="main" onClick={settings}>Open Settings</button></> : <><h2>Reading your pages</h2><progress max={wait.total || undefined} value={wait.total ? wait.done : undefined} /><p>{wait.total ? `${wait.done.toLocaleString()} of ${wait.total.toLocaleString()}. This happens once per folder.` : 'Looking through the folder.'}</p></>}</div>
+          : m ? <PageView id={m[1]} at={m[2] ? decodeURIComponent(m[2]) : null} theme={theme} shortcuts={keys} /> : <Home route={route} />}
+      </div>
+      {open === 'palette' && <Palette close={() => setOpen(null)} commands={commands} />}
+      {open === 'settings' && <SettingsDialog close={() => setOpen(null)} />}
+      {open === 'keys' && <ShortcutsDialog close={() => setOpen(null)} />}
+      <Overlays />
+    </div>
+  );
+}

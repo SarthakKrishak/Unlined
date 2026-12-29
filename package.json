@@ -1,0 +1,63 @@
+{
+  "name": "unlined",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Documents, a canvas and diagrams from code, with no page limit and no account.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node scripts/launch.mjs",
+    "serve": "node --disable-warning=ExperimentalWarning server/index.ts",
+    "dev": "vite --mode web",
+    "dev:local": "node scripts/dev.mjs",
+    "build:web": "vite build --mode web",
+    "build": "vite build",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "node tests/e2e.mjs",
+    "bench": "node tests/bench.mjs",
+    "icons": "node scripts/build-icons.mjs",
+    "images": "node scripts/build-images.mjs"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "@fontsource-variable/source-serif-4": "^6.0.2",
+    "@fontsource/patrick-hand": "^6.0.1",
+    "@tiptap/core": "^3.35.3",
+    "@tiptap/extension-highlight": "^3.35.3",
+    "@tiptap/extension-list": "^3.35.3",
+    "@tiptap/extension-table": "^3.35.3",
+    "@tiptap/extensions": "^3.35.3",
+    "@tiptap/markdown": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "elkjs": "^0.12.2",
+    "lowlight": "^3.3.0",
+    "lucide-react": "^1.96.0",
+    "perfect-freehand": "^1.2.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "lucide-static": "^1.96.0",
+    "playwright-core": "^1.66.1",
+    "simple-icons": "^16.42.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

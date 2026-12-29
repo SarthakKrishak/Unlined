@@ -1,0 +1,214 @@
+// Element -> drawing operations, in coordinates local to the element so moving one costs nothing.
+import type { DeviceKind, El, LineEl } from '../../shared/types.ts';
+import { drawnOf, errorOf } from '../diagram/store.ts';
+import { ink, PAPER, TEXT, type Theme } from './colors.ts';
+import { codeOps, codeSize } from './codeblock.ts';
+import type { Op } from './ops.ts';
+import { arcPts, elbow, headPath, linePath, pointAlong, sideOf, trimmed, type Dir } from './route.ts';
+import { edgePoint, ellipsePath, ptsBox, rectPath, shapePath, textInset, type Box, type Pt } from './shapes.ts';
+import { fontOf, LINE, sizeText } from './text.ts';
+import { getStroke } from 'perfect-freehand';
+
+const cache: Record<Theme, WeakMap<El, Op[]>> = { light: new WeakMap(), dark: new WeakMap() };
+export function forgetPictures() { cache.light = new WeakMap(); cache.dark = new WeakMap(); }
+/** After a pure move the drawing is identical, so hand it to the new object. */
+export function carryPicture(from: El, to: El) {
+  if (from.type === 'line') return;
+  for (const t of ['light', 'dark'] as const) { const p = cache[t].get(from); if (p) cache[t].set(to, p); }
+}
+export function pictureOf(el: El, theme: Theme): Op[] {
+  if (el.type === 'diagram') return diagramOps(el, theme);
+  let p = cache[theme].get(el);
+  if (!p) cache[theme].set(el, (p = build(el, theme)));
+  return p;
+}
+
+const DASH = { solid: undefined, dashed: [8, 6], dotted: [1.5, 5] } as const;
+const faces = { fs: 16 };
+
+export function labelBox(el: Extract<El, { type: 'shape' | 'note' }>): { w: number; pad: number; cy: number } {
+  if (el.type === 'note') return { w: el.w - 28, pad: 14, cy: el.h / 2 };
+  const [ix] = textInset(el.shape);
+  return { w: Math.max(12, el.w * ix - (ix === 1 ? 20 : 4)), pad: 10, cy: el.shape === 'triangle' ? el.h * 0.68 : el.shape === 'cylinder' ? el.h * 0.56 : el.shape === 'document' ? el.h * 0.46 : el.h / 2 };
+}
+function lines(text: string, x: number, cy: number, fs: number, face: any, bold: boolean | undefined, color: string, a: 'left' | 'center' | 'right', max: number): Op[] {
+  const t = sizeText(text, face, fs, max, bold);
+  return t.lines.map((s, i) => ({ k: 1, s, x, y: cy + (i - (t.lines.length - 1) / 2) * fs * LINE, w: t.w, fs, font: t.font, color, a }) as Op);
+}
+
+function build(el: El, theme: Theme): Op[] {
+  switch (el.type) {
+    case 'shape': {
+      const c = ink(el.color, theme), d = shapePath(el.shape, 0, 0, el.w, el.h, el.round ?? true);
+      const ops: Op[] = [{ k: 0, d, fill: el.fill === 'none' ? undefined : el.fill === 'solid' ? c.solid : c.soft, stroke: el.sw ? c.line : undefined, sw: el.sw, dash: DASH[el.dash] as number[] | undefined }];
+      if (el.text) {
+        const b = labelBox(el), a = el.align ?? 'center';
+        const x = a === 'left' ? (el.w - b.w) / 2 : a === 'right' ? (el.w + b.w) / 2 : el.w / 2;
+        ops.push(...lines(el.text, x, b.cy, el.fs ?? faces.fs, el.face, el.bold, el.tc ? ink(el.tc, theme).line : el.fill === 'solid' ? c.onSolid : TEXT[theme], a, b.w));
+      }
+      return ops;
+    }
+    case 'note': {
+      const c = ink(el.color, theme), f = Math.min(18, el.w / 4, el.h / 4);
+      const d = `M0 4q0 -4 4 -4H${el.w - 4}q4 0 4 4V${el.h - f}L${el.w - f} ${el.h}H4q-4 0 -4 -4Z`;
+      const ops: Op[] = [{ k: 0, d, fill: '#000', o: 0.09, dx: 2, dy: 4 }, { k: 0, d, fill: theme === 'light' ? c.soft : c.soft, stroke: c.line, sw: 0.8 }, { k: 0, d: `M${el.w} ${el.h - f}h${-f}v${f}Z`, fill: c.line, o: 0.35 }];
+      if (el.text) {
+        const b = labelBox(el), t = sizeText(el.text, el.face ?? 'hand', el.fs ?? 18, b.w, el.bold);
+        ops.push(...lines(el.text, el.align === 'center' ? el.w / 2 : b.pad, b.pad + t.h / 2, el.fs ?? 18, el.face ?? 'hand', el.bold, TEXT[theme], el.align === 'center' ? 'center' : 'left', b.w));
+      }
+      return ops;
+    }
+    case 'text': {
+      const a = el.align ?? 'left', x = a === 'left' ? 0 : a === 'center' ? el.w / 2 : el.w;
+      return lines(el.text, x, el.h / 2, el.fs ?? 20, el.face, el.bold, el.tc ? ink(el.tc, theme).line : TEXT[theme], a, el.auto === false ? el.w : Infinity);
+    }
+    case 'draw': {
+      const pts: number[][] = [];
+      for (let i = 0; i < el.pts.length; i += 3) pts.push([el.pts[i], el.pts[i + 1], el.pts[i + 2]]);
+      return [{ k: 0, d: strokePath(pts, el.sw), fill: ink(el.color, theme).line }];
+    }
+    case 'line': return lineOps(el, theme);
+    case 'figure': {
+      const c = ink(el.color, theme);
+      return [{ k: 0, d: rectPath(0, 0, el.w, el.h, 6), fill: PAPER[theme], stroke: c.line, sw: 1.2, o: 0.9 }, { k: 1, s: el.name, x: 1, y: -12, w: sizeText(el.name, 'sans', 13, Infinity, true).w, fs: 13, font: fontOf('sans', 13, true), color: c.line, a: 'left' }];
+    }
+    case 'icon': {
+      const c = ink(el.color, theme), s = el.label ? Math.min(el.w, el.h - 22) : Math.min(el.w, el.h);
+      const ops: Op[] = [{ k: 3, icon: el.icon, x: (el.w - s) / 2, y: 0, s, color: el.color ? c.line : TEXT[theme], theme }];
+      if (el.label) ops.push(...lines(el.label, el.w / 2, el.h - 9, 14, 'sans', false, TEXT[theme], 'center', Infinity));
+      return ops;
+    }
+    case 'image': return [{ k: 2, src: el.src, x: 0, y: 0, w: el.w, h: el.h }];
+    case 'code': return codeOps(el, theme);
+    case 'device': return deviceOps(el.device, el.w, el.h, theme);
+    case 'diagram': return [];
+  }
+}
+
+const scaled = new WeakMap<object, Op[]>();
+const last = new Map<string, Op[]>(); // the previous drawing, shown while an edited diagram is laid out again
+function diagramOps(el: Extract<El, { type: 'diagram' }>, theme: Theme): Op[] {
+  const d = drawnOf(el, theme);
+  if (d) { last.set(el.id + theme, d.ops); return d.ops; }
+  const prev = errorOf(el) ? undefined : last.get(el.id + theme);
+  if (prev) return prev;
+  let p = scaled.get(el);
+  if (!p) {
+    const c = ink('ink', theme), k = el.k ?? 1, w = el.w / k, h = el.h / k, err = errorOf(el);
+    p = [{ k: 0, d: rectPath(4, 4, w - 8, h - 8, 8), stroke: c.line, sw: 1, dash: [5, 5], o: 0.5 }, { k: 1, s: err ? 'This diagram could not be laid out' : 'Drawing…', x: w / 2, y: h / 2, w: 60, fs: 14, font: fontOf('sans', 14), color: c.line, a: 'center' }];
+    if (!err) return p; // short-lived, so not worth remembering
+    scaled.set(el, p);
+  }
+  return p;
+}
+
+export function strokePath(pts: number[][], sw: number): string {
+  const s = getStroke(pts, { size: sw * 2.2, thinning: 0.45, smoothing: 0.55, streamline: 0.4, simulatePressure: pts.every((p) => p[2] === 0.5) });
+  if (s.length < 3) { const [x, y] = pts[0] ?? [0, 0]; return ellipsePath(x, y, sw, sw); }
+  const f = (n: number) => n.toFixed(1);
+  let d = `M${f(s[0][0])} ${f(s[0][1])}`;
+  for (let i = 1; i < s.length - 1; i++) d += `Q${f(s[i][0])} ${f(s[i][1])} ${f((s[i][0] + s[i + 1][0]) / 2)} ${f((s[i][1] + s[i + 1][1]) / 2)}`;
+  return d + 'Z';
+}
+
+// ---------------------------------------------------------------- connectors
+
+/** The path a connector follows, in canvas coordinates. */
+export function linePts(el: LineEl): Pt[] {
+  if (el.route === 'arc') return arcPts(el.a, el.b, el.bend);
+  if (el.route === 'straight') return [el.a, el.b];
+  return el.path ?? elbow(el.a, null, el.b, null);
+}
+/** Recomputes a connector after either end moved. */
+export function routeLine(el: LineEl, get: (id: string) => El | undefined): LineEl {
+  const A = el.from && get(el.from.id), B = el.to && get(el.to.id);
+  const from = A ? el.from : undefined, to = B ? el.to : undefined;
+  let a = el.a, b = el.b, da: Dir | null = null, db: Dir | null = null;
+  const spot = (box: Box, fx: number, fy: number): Pt => [box.x + box.w * fx, box.y + box.h * fy];
+  const loose = (an: typeof el.from) => !an || (Math.abs(an.fx - 0.5) < 0.2 && Math.abs(an.fy - 0.5) < 0.2);
+  const kind = (e: El | undefined) => (e?.type === 'shape' ? e.shape : undefined);
+  const aim = (e: El | undefined, p: Pt): Pt => (e ? [e.x + e.w / 2, e.y + e.h / 2] : p);
+  if (A && !loose(from)) a = spot(A, from!.fx, from!.fy);
+  if (B && !loose(to)) b = spot(B, to!.fx, to!.fy);
+  if (el.route === 'elbow') {
+    const boxA: Box = A ?? { x: a[0], y: a[1], w: 0, h: 0 }, boxB: Box = B ?? { x: b[0], y: b[1], w: 0, h: 0 };
+    const side = (box: Box, o: Box): [Pt, Dir] => {
+      const dx = o.x + o.w / 2 - (box.x + box.w / 2), dy = o.y + o.h / 2 - (box.y + box.h / 2);
+      const gx = Math.max(o.x - (box.x + box.w), box.x - (o.x + o.w)), gy = Math.max(o.y - (box.y + box.h), box.y - (o.y + o.h));
+      return gx >= gy ? [[box.x + (dx >= 0 ? box.w : 0), box.y + box.h / 2], [dx >= 0 ? 1 : -1, 0]] : [[box.x + box.w / 2, box.y + (dy >= 0 ? box.h : 0)], [0, dy >= 0 ? 1 : -1]];
+    };
+    if (A) { if (loose(from)) [a, da] = side(boxA, boxB); else da = sideOf(boxA, a); }
+    if (B) { if (loose(to)) [b, db] = side(boxB, boxA); else db = sideOf(boxB, b); }
+    const path = elbow(a, da, b, db, [A, B].filter((x): x is El => !!x));
+    return withBox({ ...el, from, to, a, b, path });
+  }
+  if (A && loose(from)) a = edgePoint(kind(A), A, el.bend && el.route === 'arc' ? el.bend : B && loose(to) ? aim(B, b) : b, 2);
+  if (B && loose(to)) b = edgePoint(kind(B), B, el.bend && el.route === 'arc' ? el.bend : A && loose(from) ? aim(A, a) : a, 2);
+  return withBox({ ...el, from, to, a, b, path: undefined });
+}
+function withBox(el: LineEl): LineEl {
+  const b = ptsBox(linePts(el));
+  if (!el.path) delete el.path;
+  if (!el.from) delete el.from;
+  if (!el.to) delete el.to;
+  return { ...el, x: b.x, y: b.y, w: b.w, h: b.h };
+}
+export function lineLabelBox(el: LineEl): Box | null {
+  if (!el.label) return null;
+  const [x, y] = pointAlong(linePts(el)), t = sizeText(el.label, el.face ?? 'sans', el.fs ?? 14, 220);
+  return { x: x - t.w / 2 - 5, y: y - t.h / 2 - 2, w: t.w + 10, h: t.h + 4 };
+}
+function lineOps(el: LineEl, theme: Theme): Op[] {
+  const c = ink(el.color, theme);
+  const pts = linePts(el).map(([x, y]) => [x - el.x, y - el.y] as Pt);
+  const ops: Op[] = [{ k: 0, d: linePath(trimmed(pts, el.h1, el.h2, el.sw), el.route), stroke: c.line, sw: el.sw, dash: DASH[el.dash] as number[] | undefined }];
+  const n = pts.length;
+  for (const h of [headPath(el.h2, pts[n - 1], pts[n - 2], el.sw), headPath(el.h1, pts[0], pts[1], el.sw)]) if (h) ops.push(h.filled ? { k: 0, d: h.d, fill: c.line } : { k: 0, d: h.d, stroke: c.line, sw: el.sw });
+  const lb = lineLabelBox(el);
+  if (lb) {
+    ops.push({ k: 0, d: rectPath(lb.x - el.x, lb.y - el.y, lb.w, lb.h, 4), fill: PAPER[theme], o: 0.94 });
+    ops.push(...lines(el.label!, lb.x - el.x + lb.w / 2, lb.y - el.y + lb.h / 2, el.fs ?? 14, el.face ?? 'sans', false, c.text, 'center', 220));
+  }
+  return ops;
+}
+
+// ---------------------------------------------------------------- device frames
+
+export const DEVICE_SIZE: Record<DeviceKind, [number, number]> = { phone: [300, 620], tablet: [600, 800], browser: [900, 600], laptop: [960, 600] };
+function deviceOps(kind: DeviceKind, w: number, h: number, theme: Theme): Op[] {
+  const c = ink('ink', theme), paper = PAPER[theme], line = c.line;
+  const frame = (x: number, y: number, fw: number, fh: number, r: number, bezel: number): Op[] => [{ k: 0, d: rectPath(x, y, fw, fh, r), fill: c.soft, stroke: line, sw: 1.5 }, { k: 0, d: rectPath(x + bezel, y + bezel, fw - 2 * bezel, fh - 2 * bezel, Math.max(2, r - bezel)), fill: paper, stroke: line, sw: 0.8 }];
+  switch (kind) {
+    case 'phone': return [...frame(0, 0, w, h, w * 0.13, w * 0.035), { k: 0, d: rectPath(w * 0.36, w * 0.07, w * 0.28, w * 0.07, w * 0.035), fill: line }, { k: 0, d: rectPath(w * 0.34, h - w * 0.075, w * 0.32, w * 0.014, 3), fill: line }];
+    case 'tablet': return [...frame(0, 0, w, h, w * 0.05, w * 0.035), { k: 0, d: ellipsePath(w / 2, w * 0.018, w * 0.005, w * 0.005), fill: line }];
+    case 'browser': return [{ k: 0, d: rectPath(0, 0, w, h, 10), fill: paper, stroke: line, sw: 1.5 }, { k: 0, d: `M0 38V10q0 -10 10 -10H${w - 10}q10 0 10 10V38Z`, fill: c.soft, stroke: line, sw: 1 },
+      ...[18, 36, 54].map((x) => ({ k: 0, d: ellipsePath(x, 19, 5, 5), stroke: line, sw: 1.2 }) as Op), { k: 0, d: rectPath(80, 9, Math.max(20, w - 130), 20, 10), fill: paper, stroke: line, sw: 0.8 }];
+    case 'laptop': return [...frame(w * 0.08, 0, w * 0.84, h * 0.92, 14, 12), { k: 0, d: `M0 ${h * 0.92}H${w}l${-w * 0.03} ${h * 0.08}H${w * 0.03}Z`, fill: c.soft, stroke: line, sw: 1.5 }, { k: 0, d: rectPath(w * 0.43, h * 0.92, w * 0.14, h * 0.022, 4), fill: line, o: 0.5 }];
+  }
+}
+
+// ---------------------------------------------------------------- sizes that follow content
+
+/** Adjusts boxes that depend on their text, so nothing is ever cut off. */
+export function fit(el: El): El {
+  if (el.type === 'text') {
+    const fs = el.fs ?? 20;
+    const t = sizeText(el.text || ' ', el.face, fs, el.auto === false ? el.w : Infinity, el.bold);
+    const w = el.auto === false ? el.w : Math.max(8, t.w);
+    if (w === el.w && t.h === el.h) return el;
+    const x = el.auto === false || el.align !== 'center' ? (el.align === 'right' && el.auto !== false ? el.x + el.w - w : el.x) : el.x + (el.w - w) / 2;
+    return { ...el, x, w, h: t.h };
+  }
+  if ((el.type === 'shape' || el.type === 'note') && el.text) {
+    const b = labelBox(el);
+    const t = sizeText(el.text, el.face ?? (el.type === 'note' ? 'hand' : 'sans'), el.fs ?? (el.type === 'note' ? 18 : faces.fs), b.w, el.bold);
+    const need = el.type === 'note' ? t.h + 28 : (t.h + 12) / textInset(el.shape)[1];
+    return need > el.h ? { ...el, h: Math.ceil(need) } : el;
+  }
+  if (el.type === 'code') { const s = codeSize(el); return s.w !== el.w || s.h !== el.h ? { ...el, ...s } : el; }
+  if (el.type === 'diagram') {
+    const d = drawnOf(el, 'light'), k = el.k ?? 1;
+    if (d && (Math.abs(d.w * k - el.w) > 0.5 || Math.abs(d.h * k - el.h) > 0.5)) return { ...el, w: d.w * k, h: d.h * k };
+  }
+  return el;
+}
