@@ -1,6 +1,6 @@
 // Icons by name. General icons come from Lucide and logos from Simple Icons, both loaded only when used.
 // Cloud services get a coloured tile with a matching symbol, drawn here rather than taken from the vendors.
-import { luma, readable, type Theme } from './colors.ts';
+import { luma, onLook, readable, type Theme } from './colors.ts';
 import { rectPath } from './shapes.ts';
 
 export interface Layer { d: string; fill?: string; stroke?: string; sw?: number; m?: [number, number, number]; p?: Path2D }
@@ -77,6 +77,7 @@ export function findIcon(raw: string): Found | null {
 }
 
 const art = new Map<string, Layer[]>();
+onLook(() => art.clear());
 /** The drawing for an icon in a 24 by 24 box, or null while it loads. */
 export function iconArt(name: string, color: string, theme: Theme): Layer[] | null {
   const key = `${name}|${color}|${theme}`;
@@ -93,7 +94,7 @@ export function iconArt(name: string, color: string, theme: Theme): Layer[] | nu
     const s = shards.get(shardOf(f.name));
     if (!s) { void loadShard(shardOf(f.name)); return null; }
     const hex = '#' + brands[f.name][1];
-    out = [{ d: s[f.name], fill: luma(hex) > 0.85 && theme === 'light' ? '#1D2624' : readable(hex, theme, 2.2) }];
+    out = [{ d: s[f.name], fill: luma(hex) > 0.85 && theme === 'light' ? '#171717' : readable(hex, theme, 2.2) }];
   }
   art.set(key, out);
   return out;

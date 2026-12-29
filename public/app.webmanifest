@@ -1,7 +1,7 @@
 {
   "id": "/", "name": "Unlined", "short_name": "Unlined", "start_url": "/", "scope": "/", "display": "standalone",
   "description": "Documents, a canvas and diagrams from code on one page.",
-  "background_color": "#FCFDFC", "theme_color": "#F2F5F4", "categories": ["productivity"],
+  "background_color": "#0A0A0A", "theme_color": "#000000", "categories": ["productivity"],
   "icons": [
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" },
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },

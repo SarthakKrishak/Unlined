@@ -6,7 +6,7 @@ import { LANGS } from '../lib/highlight.ts';
 import { usePrefs, setPrefs } from '../lib/prefs.ts';
 import type { Session } from '../lib/session.ts';
 import { askText, attempt, Btn, Menu, MenuList, toast, type Item } from '../ui/kit.tsx';
-import { COLOR_NAMES, ink, PAPER } from './colors.ts';
+import { COLOR_NAMES, ink, PAPER, PICK } from './colors.ts';
 import { CodePanel } from './CodePanel.tsx';
 import type { Engine, Tool } from './engine.ts';
 import { download, toPng, toSvg } from './export.ts';
@@ -190,7 +190,7 @@ function MiniMap({ engine }: { engine: Engine }) {
       x.setTransform(k * d, 0, 0, k * d, -x0 * k * d + 5, -y0 * k * d + 4);
       const list = engine.scene.list, step = Math.max(1, Math.floor(list.length / 6000));
       for (let i = 0; i < list.length; i += step) { const e = list[i]; const col = ink((e as any).color, engine.theme); x.fillStyle = e.type === 'figure' ? PAPER[engine.theme] : col.line; x.globalAlpha = e.type === 'line' ? 0.25 : 0.55; if (e.type === 'line') continue; x.fillRect(e.x, e.y, Math.max(e.w, 1 / k), Math.max(e.h, 1 / k)); }
-      x.globalAlpha = 1; x.strokeStyle = engine.theme === 'light' ? '#0B7A66' : '#58C4AF'; x.lineWidth = 1.5 / k; x.strokeRect(v.x, v.y, vw, vh);
+      x.globalAlpha = 1; x.strokeStyle = PICK[engine.theme]; x.lineWidth = 1.5 / k; x.strokeRect(v.x, v.y, vw, vh);
     };
     const later = () => { if (!t) t = window.setTimeout(draw, 120); };
     draw();

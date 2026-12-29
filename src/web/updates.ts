@@ -5,6 +5,7 @@ import { WEB } from '../lib/api.ts';
 declare const __BUILD__: string;
 /** Newest first. Shown once to everyone after they get the update. Add an entry when something is worth telling. */
 export const NEWS: { id: string; date: string; items: string[] }[] = [
+  { id: '2', date: '29 December 2026', items: ['Unlined is black now. There are five more themes, each in dark and light: open Settings to choose one.', 'New shapes start out neutral instead of green.'] },
   { id: '1', date: '29 December 2026', items: ['First public version: documents, a canvas and diagrams from code, with no account and no page limit.', 'Keep a copy of every page in a folder on your computer, or download everything as one backup file.', 'It works without an internet connection once you have opened it.'] },
 ];
 

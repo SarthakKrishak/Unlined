@@ -1,2 +1,10 @@
-// Sets light or dark before the first paint, so the page never flashes.
-try { const t = JSON.parse(localStorage.getItem('unlined') || '{}').state?.theme; document.documentElement.dataset.theme = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'; } catch { document.documentElement.dataset.theme = 'light'; }
+// Sets the colours before the first paint, so the page never flashes. The same rules are in src/lib/prefs.ts.
+(() => {
+  const d = document.documentElement.dataset;
+  d.theme = 'dark'; d.look = 'black';
+  try {
+    const p = JSON.parse(localStorage.getItem('unlined') || '{}'), s = p.state || {}, t = p.version ? s.theme : s.theme === 'light' ? 'light' : 'dark';
+    if (t === 'light' || (t === 'system' && !matchMedia('(prefers-color-scheme: dark)').matches)) d.theme = 'light';
+    if (s.look) d.look = s.look;
+  } catch { /* the defaults stay */ }
+})();

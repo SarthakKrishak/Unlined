@@ -1,7 +1,7 @@
 // Code blocks on the canvas, coloured with the same highlighter the document uses.
 import type { CodeEl } from '../../shared/types.ts';
 import { tokensOf, tokenColor } from '../lib/highlight.ts';
-import { ink, PAPER, TEXT, type Theme } from './colors.ts';
+import { ink, mix, PAPER, TEXT, type Theme } from './colors.ts';
 import type { Op } from './ops.ts';
 import { rectPath } from './shapes.ts';
 import { fontOf, widthOf } from './text.ts';
@@ -17,7 +17,7 @@ export function codeSize(el: CodeEl): { w: number; h: number } {
 }
 export function codeOps(el: CodeEl, theme: Theme): Op[] {
   const c = ink('ink', theme), font = fontOf('mono', FS);
-  const ops: Op[] = [{ k: 0, d: rectPath(0, 0, el.w, el.h, 8), fill: theme === 'light' ? c.soft : '#1B2220', stroke: c.line, sw: 0.8 }];
+  const ops: Op[] = [{ k: 0, d: rectPath(0, 0, el.w, el.h, 8), fill: theme === 'light' ? c.soft : mix(PAPER.dark, '#ffffff', 0.05), stroke: c.line, sw: 0.8 }];
   if (!el.code) return ops.concat({ k: 1, s: 'Double-click to add code', x: PAD, y: PAD + ROW / 2, w: 160, fs: FS, font, color: c.line, a: 'left' });
   let x = PAD, row = 0;
   for (const [text, cls] of tokensOf(clean(el.code), el.lang)) {

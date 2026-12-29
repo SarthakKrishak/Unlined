@@ -10,7 +10,7 @@ export const STARTERS: Record<DiagramKind, string> = {
   flow: `title Bug report triage
 direction right
 
-New report [shape: oval, icon: inbox, color: teal]
+New report [shape: oval, icon: inbox, color: blue]
 Reproducible? [shape: diamond, color: yellow]
 Ask for details [icon: message-circle]
 
@@ -63,7 +63,7 @@ members [icon: user, color: blue] {
   email text unique
   joined_on date
 }
-books [icon: book-open, color: teal] {
+books [icon: book-open, color: blue] {
   id uuid pk
   title text
   author text
@@ -88,7 +88,7 @@ books.shelf_id > shelves.id
   sequence: `title Signing in with a code
 autoNumber on
 
-Person [icon: user, color: teal]
+Person [icon: user, color: blue]
 App [icon: smartphone, color: blue]
 Auth [icon: key-round, color: violet]
 Mail [icon: mail, color: orange]

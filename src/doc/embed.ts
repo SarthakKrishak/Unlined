@@ -62,10 +62,10 @@ export function embedView(ctx: DocContext): NodeViewRenderer {
     let width = 0;
     const ro = new ResizeObserver(() => { if (Math.abs(body.clientWidth - width) > 1) { width = body.clientWidth; later(); } });
     ro.observe(dom);
-    let theme = engine.theme;
+    let theme = engine.theme, look = engine.look;
     const offs = [
       engine.scene.subscribe((ch) => { const e = engine.scene.get(cur.attrs.ref); if (ch.has(cur.attrs.ref) || e?.type === 'figure') later(); }),
-      onLaidOut(later), engine.subscribe(() => { if (engine.theme !== theme) { theme = engine.theme; later(); } }), engine.onArt(later),
+      onLaidOut(later), engine.subscribe(() => { if (engine.theme !== theme || engine.look !== look) { theme = engine.theme; look = engine.look; later(); } }), engine.onArt(later),
     ];
     draw();
     return {

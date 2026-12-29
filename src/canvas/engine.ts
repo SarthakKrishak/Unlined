@@ -6,7 +6,7 @@
 import { uid } from '../../shared/content.ts';
 import type { Anchor, Dash, DiagramEl, El, Face, FillMode, Head, LineEl, Route, ShapeKind } from '../../shared/types.ts';
 import { drawnOf, keyOf, onLaidOut } from '../diagram/store.ts';
-import { ink, type Theme } from './colors.ts';
+import { currentLook, ink, PAPER, PICK, type Theme } from './colors.ts';
 import { whenIconsLoad } from './icons.ts';
 import { paint, whenArtLoads } from './ops.ts';
 import { fit, linePts, pictureOf, routeLine } from './picture.ts';
@@ -44,8 +44,8 @@ export class Engine {
   sel = new Set<string>();
   node: string | null = null; // a node picked inside the one selected diagram
   editing: Editing = null;
-  theme: Theme = 'light';
-  style: Defaults = { color: 'teal', fill: 'soft', sw: 1.5, dash: 'solid', face: 'sans', route: 'elbow', h2: 'triangle', pen: 'ink', penSw: 3, note: 'yellow' };
+  theme: Theme = 'light'; look = currentLook();
+  style: Defaults = { color: 'ink', fill: 'soft', sw: 1.5, dash: 'solid', face: 'sans', route: 'elbow', h2: 'triangle', pen: 'ink', penSw: 3, note: 'yellow' };
   onMenu: (x: number, y: number) => void = () => {};
   onInsert: () => void = () => {};
   onLink: (href: string) => void = () => {};
@@ -109,7 +109,7 @@ export class Engine {
     this.off = []; cancelAnimationFrame(this.raf); this.raf = 0;
     this.base?.remove(); this.live?.remove(); this.root = null; this.buf = this.job = this.spare = null; this.stale = true;
   }
-  setTheme(t: Theme) { if (t !== this.theme) { this.theme = t; this.repaint(); this.notify(); } }
+  setTheme(t: Theme) { const look = currentLook(); if (t !== this.theme || look !== this.look) { this.theme = t; this.look = look; this.repaint(); this.notify(); } }
   private resize() {
     const r = this.root!.getBoundingClientRect();
     if (!r.width || !r.height) return;
@@ -247,7 +247,7 @@ export class Engine {
   isSettled() { return !this.raf && !this.job && !this.stale && !this.anim; }
 
   private drawLive() {
-    const c = this.lctx, d = this.drag, k = this.view.k, accent = this.theme === 'light' ? '#0B7A66' : '#58C4AF';
+    const c = this.lctx, d = this.drag, k = this.view.k, accent = PICK[this.theme];
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.live.width, this.live.height);
     c.lineCap = 'round'; c.lineJoin = 'round';
@@ -308,7 +308,7 @@ export class Engine {
   }
   private knob(c: CanvasRenderingContext2D, x: number, y: number, px: number, round = false) {
     const accent = c.strokeStyle;
-    c.fillStyle = this.theme === 'light' ? '#fff' : '#151A19'; c.lineWidth = 1.5 * px;
+    c.fillStyle = this.theme === 'light' ? '#fff' : PAPER.dark; c.lineWidth = 1.5 * px;
     c.beginPath();
     if (round) c.arc(x, y, 4.5 * px, 0, 7); else c.roundRect(x - 4 * px, y - 4 * px, 8 * px, 8 * px, 2 * px);
     c.fill(); c.stroke();

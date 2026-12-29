@@ -1,7 +1,7 @@
 // Element -> drawing operations, in coordinates local to the element so moving one costs nothing.
 import type { DeviceKind, El, LineEl } from '../../shared/types.ts';
 import { drawnOf, errorOf } from '../diagram/store.ts';
-import { ink, PAPER, TEXT, type Theme } from './colors.ts';
+import { ink, onLook, PAPER, TEXT, type Theme } from './colors.ts';
 import { codeOps, codeSize } from './codeblock.ts';
 import type { Op } from './ops.ts';
 import { arcPts, elbow, headPath, linePath, pointAlong, sideOf, trimmed, type Dir } from './route.ts';
@@ -11,6 +11,7 @@ import { getStroke } from 'perfect-freehand';
 
 const cache: Record<Theme, WeakMap<El, Op[]>> = { light: new WeakMap(), dark: new WeakMap() };
 export function forgetPictures() { cache.light = new WeakMap(); cache.dark = new WeakMap(); }
+onLook(forgetPictures);
 /** After a pure move the drawing is identical, so hand it to the new object. */
 export function carryPicture(from: El, to: El) {
   if (from.type === 'line') return;

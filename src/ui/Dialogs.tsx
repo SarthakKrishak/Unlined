@@ -5,7 +5,8 @@ import { download, toPng, toSvg } from '../canvas/export.ts';
 import { addressOf, api, WEB } from '../lib/api.ts';
 import { reveal } from '../lib/actions.ts';
 import { useLib } from '../lib/library.ts';
-import { setPrefs, usePrefs } from '../lib/prefs.ts';
+import { LOOKS, type Look } from '../canvas/colors.ts';
+import { setPrefs, usePrefs, useTheme } from '../lib/prefs.ts';
 import type { Session } from '../lib/session.ts';
 import { attempt, Dialog, keys, toast } from './kit.tsx';
 import { StorageSettings } from './Storage.tsx';
@@ -14,9 +15,10 @@ function Pick<T extends string>({ name, value, set, opts }: { name: string; valu
   return <fieldset className="pick"><legend>{name}</legend><div>{opts.map(([v, l]) => <label key={v}><input type="radio" name={name} checked={value === v} onChange={() => set(v)} /><span>{l}</span></label>)}</div></fieldset>;
 }
 export function SettingsDialog({ close }: { close(): void }) {
-  const p = usePrefs(), root = useLib((s) => s.root), [path, setPath] = useState(root);
+  const p = usePrefs(), tone = useTheme(), root = useLib((s) => s.root), [path, setPath] = useState(root);
   return <Dialog title="Settings" close={close}>
-    <Pick name="Appearance" value={p.theme} set={(theme) => setPrefs({ theme })} opts={[['system', 'Match system'], ['light', 'Light'], ['dark', 'Dark']]} />
+    <fieldset className="pick"><legend>Theme</legend><div>{(Object.keys(LOOKS) as Look[]).map((l) => <label key={l}><input type="radio" name="look" checked={p.look === l} onChange={() => setPrefs({ look: l })} /><span className="look" data-look={l} data-theme={tone}><i />{LOOKS[l].name}</span></label>)}</div></fieldset>
+    <Pick name="Appearance" value={p.theme} set={(theme) => setPrefs({ theme })} opts={[['dark', 'Dark'], ['light', 'Light'], ['system', 'Match system']]} />
     <Pick name="Document typeface" value={p.docFont} set={(docFont) => setPrefs({ docFont })} opts={[['sans', 'Sans'], ['serif', 'Serif'], ['mono', 'Mono']]} />
     <Pick name="Document width" value={p.docWidth} set={(docWidth) => setPrefs({ docWidth })} opts={[['narrow', 'Narrow'], ['wide', 'Wide'], ['full', 'Full']]} />
     {WEB ? <StorageSettings /> : <><fieldset className="pick"><legend>Where pages are stored</legend><input className="field" value={path} aria-label="Pages folder" spellCheck={false} onChange={(e) => setPath(e.target.value)} />
@@ -72,7 +74,7 @@ async function docBody(session: Session, engine: Engine): Promise<string> {
   root.prepend(h);
   return root.outerHTML;
 }
-const PRINT = `body{font:16px/1.6 "Segoe UI",system-ui,sans-serif;color:#1D2624;margin:0}main{max-width:46rem;margin:2rem auto;padding:0 1rem}h1,h2,h3{line-height:1.25;break-after:avoid}.title{font-size:2.200rem}pre{background:#F3F5F4;padding:1rem;border-radius:6px;white-space:pre-wrap;font:13px/1.5 Consolas,monospace}table{border-collapse:collapse;width:100%}td,th{border:1px solid #C9D2CF;padding:.4rem .6rem;text-align:left;vertical-align:top}img,svg{max-width:100%;height:auto}blockquote{border-left:3px solid #0B7A66;margin-left:0;padding-left:1rem}[data-callout]{background:#E6F3F0;border-radius:6px;padding:.6rem 1rem;margin:1rem 0}[data-embed]{margin:1rem 0;break-inside:avoid}ul[data-type=taskList]{list-style:none;padding-left:0}ul[data-type=taskList] li{display:flex;gap:.5rem}ul[data-type=taskList] p{margin:0}.sheet svg{width:100%;height:auto;max-height:95vh}.break{break-before:page}@media print{main{margin:0 auto}}`;
+const PRINT = `body{font:16px/1.6 "Segoe UI",system-ui,sans-serif;color:#171717;margin:0}main{max-width:46rem;margin:2rem auto;padding:0 1rem}h1,h2,h3{line-height:1.25;break-after:avoid}.title{font-size:2.200rem}pre{background:#F3F5F4;padding:1rem;border-radius:6px;white-space:pre-wrap;font:13px/1.5 Consolas,monospace}table{border-collapse:collapse;width:100%}td,th{border:1px solid #C9D2CF;padding:.4rem .6rem;text-align:left;vertical-align:top}img,svg{max-width:100%;height:auto}blockquote{border-left:3px solid #0B7A66;margin-left:0;padding-left:1rem}[data-callout]{background:#E6F3F0;border-radius:6px;padding:.6rem 1rem;margin:1rem 0}[data-embed]{margin:1rem 0;break-inside:avoid}ul[data-type=taskList]{list-style:none;padding-left:0}ul[data-type=taskList] li{display:flex;gap:.5rem}ul[data-type=taskList] p{margin:0}.sheet svg{width:100%;height:auto;max-height:95vh}.break{break-before:page}@media print{main{margin:0 auto}}`;
 const wrap = (body: string, title: string) => `<!doctype html><meta charset="utf-8"><title>${title.replace(/[<&]/g, ' ')}</title><style>${PRINT}</style>${body}`;
 export const pageHtml = async (s: Session, e: Engine) => wrap(await docBody(s, e), s.meta.title);
 async function print(body: string, title: string) {

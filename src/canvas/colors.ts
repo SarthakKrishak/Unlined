@@ -2,8 +2,9 @@ export type Theme = 'light' | 'dark';
 export interface Ink { soft: string; line: string; solid: string; onSolid: string; text: string }
 
 // name: [light soft, light line, light solid, dark soft, dark line, dark solid]
+const cache = new Map<string, Ink>();
 const P: Record<string, [string, string, string, string, string, string]> = {
-  ink:    ['#F3F5F4', '#55625E', '#3F4B47', '#232A28', '#93A19C', '#56635F'],
+  ink:    ['#F4F4F4', '#5A5A5A', '#404040', '#232323', '#A0A0A0', '#5C5C5C'],
   red:    ['#FBE4E1', '#C2412F', '#CF4B38', '#3A1F1C', '#EE8474', '#B8402F'],
   orange: ['#FCE8D5', '#BF6413', '#D77420', '#392614', '#EFA259', '#B4611A'],
   yellow: ['#FAF0C6', '#987806', '#C79C12', '#332C12', '#E3C04B', '#95760D'],
@@ -18,8 +19,32 @@ const ALIAS: Record<string, string> = {
   gray: 'ink', grey: 'ink', black: 'ink', slate: 'ink', silver: 'ink', amber: 'yellow', gold: 'yellow', lime: 'green', cyan: 'teal', aqua: 'teal',
   turquoise: 'teal', navy: 'blue', sky: 'blue', indigo: 'violet', purple: 'violet', lavender: 'violet', magenta: 'pink', rose: 'pink', brown: 'orange', maroon: 'red', crimson: 'red',
 };
-export const PAPER: Record<Theme, string> = { light: '#FCFDFC', dark: '#151A19' };
-export const TEXT: Record<Theme, string> = { light: '#1D2624', dark: '#E6ECEA' };
+/** Colour themes, with what the canvas needs of each: paper, text and selection. The rest is in styles.css. */
+export const LOOKS = {
+  black:    { name: 'Black',    light: ['#FFFFFF', '#171717', '#2563EB'], dark: ['#0A0A0A', '#EDEDED', '#6AA6FF'] },
+  midnight: { name: 'Midnight', light: ['#FCFDFF', '#16202E', '#1F5FBF'], dark: ['#0F1624', '#E3EAF5', '#7DB0F7'] },
+  violet:   { name: 'Violet',   light: ['#FFFFFF', '#171717', '#6A4BB8'], dark: ['#0A0A0A', '#EDEDED', '#B9A5EF'] },
+  rose:     { name: 'Rose',     light: ['#FFFFFF', '#171717', '#B02A63'], dark: ['#0A0A0A', '#EDEDED', '#F09AC0'] },
+  sand:     { name: 'Sand',     light: ['#FDFAF3', '#2A241A', '#8A4B0D'], dark: ['#1B1814', '#EFE8DB', '#E5AE6B'] },
+  green:    { name: 'Green',    light: ['#FCFDFC', '#1D2624', '#0A7461'], dark: ['#151A19', '#E6ECEA', '#58C4AF'] },
+} satisfies Record<string, { name: string; light: string[]; dark: string[] }>;
+export type Look = keyof typeof LOOKS;
+export const PAPER: Record<Theme, string> = { light: '', dark: '' };
+export const TEXT: Record<Theme, string> = { light: '', dark: '' };
+export const PICK: Record<Theme, string> = { light: '', dark: '' };
+let look: Look = 'black';
+const lookSubs = new Set<() => void>();
+export const currentLook = () => look;
+/** For caches of finished drawings, which hold the old colours. */
+export const onLook = (f: () => void) => { lookSubs.add(f); };
+export function setLook(l: Look) {
+  const next = l in LOOKS ? l : 'black';
+  if (next === look && PAPER.light) return;
+  look = next;
+  for (const t of ['light', 'dark'] as const) [PAPER[t], TEXT[t], PICK[t]] = LOOKS[look][t];
+  cache.clear();
+  for (const f of lookSubs) f();
+}
 
 export function hexToRgb(h: string): [number, number, number] | null {
   let s = h.replace('#', '');
@@ -48,7 +73,6 @@ export function readable(c: string, theme: Theme, min = 3): string {
   return out;
 }
 
-const cache = new Map<string, Ink>();
 export function isColor(name: string): boolean {
   return name in P || name.toLowerCase() in ALIAS || name.toLowerCase() === 'white' || hexToRgb(name) !== null && name.startsWith('#');
 }
@@ -66,8 +90,9 @@ export function ink(name: string | undefined, theme: Theme): Ink {
   } else {
     const c = n === 'white' ? '#ffffff' : hexToRgb(n) ? hex(...hexToRgb(n)!) : '#808080';
     const line = readable(c, theme);
-    out = { soft: mix(PAPER[theme], c, theme === 'light' ? 0.18 : 0.24), line, solid: c, onSolid: luma(c) > 0.4 ? '#14201D' : '#ffffff', text: mix(line, TEXT[theme], 0.35) };
+    out = { soft: mix(PAPER[theme], c, theme === 'light' ? 0.18 : 0.24), line, solid: c, onSolid: luma(c) > 0.4 ? '#171717' : '#ffffff', text: mix(line, TEXT[theme], 0.35) };
   }
   cache.set(key, out);
   return out;
 }
+setLook('black');

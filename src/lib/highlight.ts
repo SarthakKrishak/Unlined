@@ -28,7 +28,7 @@ export function tokensOf(code: string, lang: string): Token[] {
 }
 const C: Record<string, [string, string]> = {
   keyword: ['#A2387A', '#EE9BCB'], built_in: ['#2B68B4', '#8DBBF0'], type: ['#0B7A66', '#6BD0BC'], literal: ['#B2520B', '#F0AC6B'], number: ['#B2520B', '#F0AC6B'], string: ['#2F7D42', '#8BD29B'], regexp: ['#2F7D42', '#8BD29B'],
-  comment: ['#75827E', '#81908B'], doctag: ['#75827E', '#81908B'], meta: ['#75827E', '#81908B'], title: ['#2B68B4', '#8DBBF0'], attr: ['#6A4BB8', '#B9A5EF'], attribute: ['#6A4BB8', '#B9A5EF'], property: ['#6A4BB8', '#B9A5EF'], variable: ['#B2520B', '#F0AC6B'], name: ['#A2387A', '#EE9BCB'],
+  comment: ['#717171', '#8C8C8C'], doctag: ['#717171', '#8C8C8C'], meta: ['#717171', '#8C8C8C'], title: ['#2B68B4', '#8DBBF0'], attr: ['#6A4BB8', '#B9A5EF'], attribute: ['#6A4BB8', '#B9A5EF'], property: ['#6A4BB8', '#B9A5EF'], variable: ['#B2520B', '#F0AC6B'], name: ['#A2387A', '#EE9BCB'],
   'selector-tag': ['#A2387A', '#EE9BCB'], 'selector-class': ['#6A4BB8', '#B9A5EF'], symbol: ['#B2520B', '#F0AC6B'], section: ['#2B68B4', '#8DBBF0'], addition: ['#2F7D42', '#8BD29B'], deletion: ['#C2412F', '#EE8474'], tag: ['#A2387A', '#EE9BCB'],
 };
 export function tokenColor(cls: string, theme: Theme): string | null {

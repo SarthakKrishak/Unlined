@@ -40,7 +40,7 @@ export async function addImages(engine: Engine, files: File[], at?: [number, num
 
 export const InsertMenu = memo(function InsertMenu({ engine, close }: { engine: Engine; close(): void }) {
   const [q, setQ] = useState(''), [i, setI] = useState(0), [, ready] = useState(false), list = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null);
-  const t = engine.theme, c = ink('teal', t), line = ink('ink', t).line;
+  const t = engine.theme, c = ink('ink', t), line = ink('ink', t).line;
   useEffect(() => { void loadIcons().then(() => ready(true)); const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) close(); }; window.addEventListener('pointerdown', out, true); return () => window.removeEventListener('pointerdown', out, true); }, []);
   const add = (w: number, h: number, make: (b: { id: string; x: number; y: number; w: number; h: number; z: number }) => El, edit = false) => { const [x, y] = engine.spot(w, h); close(); engine.add(make({ id: uid(), x, y, w, h, z: engine.scene.topZ() }), { edit }); };
   const glyph = (icon: string): Op[] => [{ k: 3, icon, x: 2, y: 2, s: 20, color: line, theme: t }];

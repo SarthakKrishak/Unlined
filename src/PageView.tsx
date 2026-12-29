@@ -33,7 +33,7 @@ export function openLink(href: string) {
 }
 
 export const PageView = memo(function PageView({ id, at, theme, shortcuts }: { id: string; at: string | null; theme: Theme; shortcuts(): void }) {
-  const [s, setS] = useState<{ session: Session; engine: Engine } | null>(null), [error, setError] = useState(''), [tries, setTries] = useState(0);
+  const [s, setS] = useState<{ session: Session; engine: Engine } | null>(null), [error, setError] = useState(''), [tries, setTries] = useState(0), look = usePrefs((p) => p.look);
   // A page that could not be read because the server was away is tried again when it is back.
   useEffect(() => (error ? whenOnline(() => setTries((n) => n + 1)) : undefined), [error]);
   useEffect(() => {
@@ -48,7 +48,7 @@ export const PageView = memo(function PageView({ id, at, theme, shortcuts }: { i
     }, (e) => { if (live) setError(e.message); });
     return () => { live = false; if (mine) closePage(mine); };
   }, [id, tries]);
-  useEffect(() => { s?.engine.setTheme(theme); }, [theme, s]);
+  useEffect(() => { s?.engine.setTheme(theme); }, [theme, look, s]);
   if (error) return <main className="home"><div className="blank"><h2>This page could not be opened</h2><p>{error}</p><button className="plain" onClick={() => go('#/')}>Back to all pages</button></div></main>;
   if (!s) return <main className="page loading" aria-busy="true" />;
   return <Open key={id} {...s} at={at} shortcuts={shortcuts} theme={theme} />;

@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { PanelLeft } from 'lucide-react';
-import type { Theme } from './canvas/colors.ts';
+import { LOOKS, type Look } from './canvas/colors.ts';
 import { currentPage, PageView } from './PageView.tsx';
 import { fromTemplate, go, newFolder, newPage, reveal } from './lib/actions.ts';
 import { useLib, whenOnline } from './lib/library.ts';
 import { WEB } from './lib/api.ts';
 import { openIds } from './lib/pages.ts';
-import { setPrefs, toggleSidebar, usePrefs, useSidebar, type Mode } from './lib/prefs.ts';
+import { setPrefs, toggleSidebar, usePrefs, useSidebar, useTheme, type Mode } from './lib/prefs.ts';
 import { recoverAll } from './lib/session.ts';
 import { TEMPLATES } from './templates.ts';
 import { SettingsDialog, ShortcutsDialog } from './ui/Dialogs.tsx';
@@ -18,15 +18,17 @@ import { makeBackup, UpdateBar } from './ui/Storage.tsx';
 import { beforeUpdate, watchForUpdates } from './web/updates.ts';
 
 const onHash = (f: () => void) => { window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); };
-const dark = matchMedia('(prefers-color-scheme: dark)');
-const onDark = (f: () => void) => { dark.addEventListener('change', f); return () => dark.removeEventListener('change', f); };
 
 export function App() {
-  const route = useSyncExternalStore(onHash, () => location.hash || '#/'), system = useSyncExternalStore(onDark, () => dark.matches);
+  const route = useSyncExternalStore(onHash, () => location.hash || '#/');
   const prefs = usePrefs(), side = useSidebar(), online = useLib((s) => s.online), wait = useLib((s) => s.wait);
-  const theme: Theme = prefs.theme === 'system' ? (system ? 'dark' : 'light') : prefs.theme;
+  const theme = useTheme(), { look } = prefs;
   const [open, setOpen] = useState<'palette' | 'settings' | 'keys' | null>(null);
-  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = theme; root.dataset.look = look;
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--wash').trim());
+  }, [theme, look]);
   const m = /^#\/p\/([^?]+)(?:\?at=(.*))?$/.exec(route);
   const folder = useRef('');
   folder.current = route.startsWith('#/f/') ? decodeURIComponent(route.slice(4)) : m ? (useLib.getState().pages.get(m[1])?.folder ?? '') : '';
@@ -64,8 +66,9 @@ export function App() {
       ...TEMPLATES.slice(1).map((t) => ({ label: `New page from template: ${t.name}`, run: () => void fromTemplate(t, folder.current) })),
       { label: 'New folder', run: () => void newFolder() }, { label: 'Go to all pages', run: () => go('#/') }, { label: 'Go to starred', run: () => go('#/starred') }, { label: 'Go to archive', run: () => go('#/archive') }, { label: 'Go to trash', run: () => go('#/trash') },
       { label: theme === 'dark' ? 'Use light appearance' : 'Use dark appearance', run: () => setPrefs({ theme: theme === 'dark' ? 'light' : 'dark' }) }, WEB ? { label: 'Download a backup', run: () => void makeBackup() } : { label: 'Open the pages folder', run: () => void reveal() }, { label: 'Settings', run: () => setOpen('settings') }, { label: 'Keyboard shortcuts', keys: '?', run: () => setOpen('keys') },
+      ...(Object.keys(LOOKS) as Look[]).filter((l) => l !== look).map((l) => ({ label: `Theme: ${LOOKS[l].name}`, run: () => setPrefs({ look: l }) })),
     ];
-  }, [open, theme]);
+  }, [open, theme, look]);
   return (
     <div className="app" data-side={side.open || undefined}>
       {side.open && side.over && <div className="scrim" onClick={toggleSidebar} />}

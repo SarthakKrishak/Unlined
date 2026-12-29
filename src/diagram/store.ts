@@ -2,7 +2,7 @@
 import ELK from 'elkjs/lib/elk-api.js';
 import workerUrl from 'elkjs/lib/elk-worker.min.js?url';
 import type { DiagramEl } from '../../shared/types.ts';
-import type { Theme } from '../canvas/colors.ts';
+import { currentLook, type Theme } from '../canvas/colors.ts';
 import { idb } from '../lib/idb.ts';
 import { draw, layout, setElk, type Drawn, type Laid } from './layout.ts';
 import { parse, type Model } from './parse.ts';
@@ -40,7 +40,7 @@ export function drawnOf(d: DiagramEl, theme: Theme): Drawn | null {
   const e = cache.get(k);
   if (!e?.laid) { if (!e?.error) void ensure(d); return null; }
   e.used = performance.now();
-  const dk = theme + (d.moved ? JSON.stringify(d.moved) : '');
+  const dk = theme + currentLook() + (d.moved ? JSON.stringify(d.moved) : '');
   let out = e.drawn.get(dk);
   if (!out) {
     out = draw(e.laid, theme, d.moved);
