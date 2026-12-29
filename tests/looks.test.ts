@@ -14,6 +14,8 @@ describe.each(Object.keys(LOOKS) as Look[])('theme %s', (l) => {
       expect(contrast(c[`--${fg}`], c[`--${bg}`]), `${fg} on ${bg}`).toBeGreaterThanOrEqual(min);
     setLook(l);
     expect([PAPER[t], TEXT[t], PICK[t]]).toEqual([c['--paper'], c['--text'], c['--pick']]);
+    expect(ink('ink', t).line).toBe(TEXT[t]);
+    for (const n of COLOR_NAMES) if (n !== 'ink') expect(c[`--i-${n}`], `${n} in a document`).toBe(ink(n, t).line);
     for (const n of COLOR_NAMES) { const k = ink(n, t); expect(contrast(k.line, PAPER[t]), `${n} line`).toBeGreaterThanOrEqual(3); expect(contrast(TEXT[t], k.soft), `text on ${n}`).toBeGreaterThanOrEqual(7); }
   });
   it('replaces the same colours in light and dark', () => expect(Object.keys(block(`[data-look=${l}][data-theme=dark]`)).sort()).toEqual(Object.keys(block(`[data-look=${l}]`)).sort()));

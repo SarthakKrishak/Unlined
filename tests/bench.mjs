@@ -1,6 +1,6 @@
 // Measures the things that make an editor feel slow, on pages far bigger than usual.
 // npm run bench            the local app: documents, canvas, library, one after another so they stay fair
-// npm run bench web        the same on the website build; add doc, canvas or library to run just that part
+// npm run bench web        the same on the website build; add doc, canvas, draw or library to run just that part
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { openBrowser } from './browser.mjs';
@@ -49,6 +49,32 @@ if (on('canvas')) {
   const at = await p.evaluate(() => { const { engine } = window.unlined.page(), v = engine.size(); const e = engine.scene.list.find((x) => { const [a, b] = engine.toScreen(x.x + 80, x.y + 45); return x.type === 'shape' && a > 300 && a < v.w - 300 && b > 200 && b < v.h - 200; }); return engine.toScreen(e.x + 80, e.y + 45); });
   await work('drag a shape', async () => { await p.mouse.move(box.x + at[0], box.y + at[1]); await p.mouse.down(); for (let i = 0; i < 60; i++) { await p.mouse.move(box.x + at[0] + i * 4, box.y + at[1] + i * 2); await sleep(16); } await p.mouse.up(); });
   await p.keyboard.press('Control+a'); await work('drag all', async () => { await p.mouse.move(box.x + at[0] + 236, box.y + at[1] + 118); await p.mouse.down(); for (let i = 0; i < 60; i++) { await p.mouse.move(box.x + at[0] + 236 + i * 3, box.y + at[1] + 118); await sleep(16); } await p.mouse.up(); });
+  const t = Date.now(); await saved(p); console.log(`  save all moved ${Date.now() - t} ms`); await p.close();
+}
+if (on('draw')) {
+  // What people make by hand: long pen strokes, big shaded areas, much text, and most of it on top of each other.
+  const list = [], n = { strokes: 1500, areas: 40, boxes: 600, texts: 400 }; let z = 0;
+  for (let i = 0; i < n.areas; i++) list.push({ id: id(z), z: z++, type: 'shape', shape: ['rectangle', 'ellipse', 'diamond', 'cloud'][i % 4], x: (i % 8) * 900, y: Math.floor(i / 8) * 900, w: 2200, h: 1700, color: ['teal', 'blue', 'orange', 'ink'][i % 4], fill: ['hatch', 'cross', 'dots'][i % 3], sw: 1.5, dash: 'solid', rot: (i * 17) % 360 });
+  for (let i = 0; i < n.boxes; i++) list.push({ id: id(z), z: z++, type: 'shape', shape: 'rectangle', x: (i % 30) * 260, y: Math.floor(i / 30) * 260, w: 160, h: 90, color: 'ink', fill: ['none', 'hatch', 'dots', 'cross'][i % 4], sw: 1.5, dash: 'solid', text: text(3), rot: (i * 7) % 90 });
+  for (let i = 0; i < n.texts; i++) list.push({ id: id(z), z: z++, type: 'text', x: (i % 20) * 390, y: Math.floor(i / 20) * 270 + 120, w: 300, h: 120, text: text(24), face: 'sans', fs: 20, tc: ['red', 'blue', 'green'][i % 3], rot: i % 2 ? 12 : undefined });
+  for (let i = 0; i < n.strokes; i++) { const pts = []; let a = i, x = 0, y = 0; for (let k = 0; k < 350; k++) { a += (rnd() - 0.5) * 0.7; x += Math.cos(a) * 3; y += Math.sin(a) * 3; pts.push(+x.toFixed(1), +y.toFixed(1), 0.5); } const xs = pts.filter((_, k) => k % 3 === 0), ys = pts.filter((_, k) => k % 3 === 1), x0 = Math.min(...xs), y0 = Math.min(...ys); list.push({ id: id(z), z: z++, type: 'draw', x: (i % 50) * 150, y: Math.floor(i / 50) * 170, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0, color: ['ink', 'red', 'blue'][i % 3], sw: 3, pts: pts.map((v, k) => (k % 3 === 0 ? v - x0 : k % 3 === 1 ? v - y0 : v)) }); }
+  const r = await app.api('POST', '/pages', { title: 'Drawn by hand', canvas: list }), p = await page(); await p.evaluate(() => localStorage.setItem('unlined', JSON.stringify({ state: { mode: 'canvas' }, version: 0 }))); await p.reload(); await p.waitForSelector('.app');
+  console.log(`\nDrawing with ${n.strokes.toLocaleString()} pen strokes, ${n.areas} big shaded areas, ${n.boxes} boxes and ${n.texts} texts (${(JSON.stringify(list).length / 1e6).toFixed(1)} MB)`);
+  console.log(`  open           ${await opening(p, r.id, '.stage canvas')} ms`); await p.waitForFunction(() => window.unlined.page().engine.isSettled());
+  const box = await p.locator('.stage').boundingBox(), cx = box.x + box.width / 2, cy = box.y + box.height / 2; await p.mouse.move(cx, cy);
+  const work = async (name, go, ms = 1800) => { await p.evaluate(() => { window.unlined.page().engine.lastFrames.length = 0; }); const f = frames(p, ms); await go(); const l = await f, cost = await p.evaluate(() => window.unlined.page().engine.lastFrames); console.log(`  ${name.padEnd(14)} ${show(l)}  (our own work: ${show(cost)})`); };
+  await work('pan, all shown', async () => { for (let i = 0; i < 60; i++) { await p.mouse.wheel(i % 40 < 20 ? 60 : -60, 40); await sleep(16); } });
+  await work('zoom in, out', async () => { await p.keyboard.down('Control'); for (let i = 0; i < 60; i++) { await p.mouse.wheel(0, i < 30 ? -120 : 100); await sleep(16); } await p.keyboard.up('Control'); });
+  await p.evaluate(() => window.unlined.page().engine.setView({ x: 1500, y: 1200, k: 1 })); await sleep(600);
+  await work('pan, close up', async () => { for (let i = 0; i < 60; i++) { await p.mouse.wheel(50, 30); await sleep(16); } });
+  await p.keyboard.press('p'); await work('one long stroke', async () => { await p.mouse.move(cx, cy); await p.mouse.down(); for (let i = 0; i < 1600; i++) await p.mouse.move(cx + Math.cos(i / 40) * (100 + i / 8), cy + Math.sin(i / 40) * (100 + i / 8)); await p.mouse.up(); }, 3500);
+  await p.keyboard.press('v'); await p.keyboard.press('Escape'); await p.keyboard.press('t'); await p.mouse.click(cx, cy); await p.waitForSelector('.inline'); console.log(`  type a text    ${show(await typing(p, '.inline', 100))}`); await p.keyboard.press('Escape');
+  const big = await p.evaluate(() => { const { engine } = window.unlined.page(), e = engine.scene.list.find((x) => x.w === 2200 && x.x === 1800); engine.select([e.id]); engine.setView({ x: e.x - 700, y: e.y - 700, k: 0.28 }); return null; }); void big; await sleep(500);
+  const grip = () => p.evaluate(() => { const { engine } = window.unlined.page(), v = engine.size(); for (let y = 0; y < v.h; y += 5) for (let x = 0; x < v.w; x += 5) { const h = engine.handleAt(...engine.toWorld(x, y), 5 / engine.view.k); if (h?.h === 'turn') return [x, y]; } return null; });
+  const spin = (g) => async () => { if (!g) return console.log('  (no turn handle in sight)'); await p.mouse.move(box.x + g[0] + 2, box.y + g[1] + 2); await p.mouse.down(); for (let i = 0; i < 60; i++) { await p.mouse.move(box.x + g[0] + i * 4, box.y + g[1] + i * 2); await sleep(16); } await p.mouse.up(); };
+  await work('turn a big one', spin(await grip())); await p.keyboard.press('Control+a'); await p.evaluate(() => { const { engine } = window.unlined.page(); engine.fitAll(0); const v = engine.view, s = engine.size(), k = v.k * 0.7; engine.setView({ x: v.x - (s.w / k - s.w / v.k) / 2, y: v.y - (s.h / k - s.h / v.k) / 2, k }); }); await sleep(500); await work('turn all', spin(await grip())); await p.keyboard.press('Control+z'); await sleep(900);
+  const corner = await p.evaluate(() => { const { engine } = window.unlined.page(), b = engine.scene.bounds(engine.sel); return engine.toScreen(b.x + b.w + 3 / engine.view.k, b.y + b.h + 3 / engine.view.k); });
+  await work('resize all', async () => { await p.mouse.move(box.x + corner[0], box.y + corner[1]); await p.mouse.down(); for (let i = 0; i < 60; i++) { await p.mouse.move(box.x + corner[0] - i * 3, box.y + corner[1] - i * 2); await sleep(16); } await p.mouse.up(); });
   const t = Date.now(); await saved(p); console.log(`  save all moved ${Date.now() - t} ms`); await p.close();
 }
 if (web && on('library')) {

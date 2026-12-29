@@ -6,9 +6,10 @@ export default () => suite('Safety', async ({ app, open, ctx, check }) => {
   const id = await idOf(p), words = []; let n = 0;
   const type = async (k) => { for (let i = 0; i < k; i++) { const w = `w${++n}`; words.push(w); await p.keyboard.type(`${w}${n % 12 ? ' ' : '\n'}`); } };
   const disk = async () => (await app.api('GET', `/pages/${id}`)).doc.map(textOf).join(' ').split(/\s+/).filter(Boolean);
+  const shown = () => p.evaluate(() => [...document.querySelectorAll('.ProseMirror > *')].map((x) => x.textContent).join(' ').split(/\s+/).filter(Boolean));
   await check('server killed 12 times while typing: every word is there, in order', async () => {
     for (let i = 0; i < 12; i++) { await type(6 + (i % 5) * 3); await sleep((i * 137) % 700); await app.kill(); await type(5); await sleep((i * 53) % 300); await app.start(); await type(3); }
-    await p.waitForFunction(() => { const s = window.unlined.page().session; return s.state === 'saved' && !s.pending(); }, null, { timeout: 20000 }); eq(await disk(), words);
+    await p.waitForFunction(() => { const s = window.unlined.page().session; return s.state === 'saved' && !s.pending(); }, null, { timeout: 20000 }); eq(await shown(), words, 'on screen:'); eq(await disk(), words, 'on disk:');
   });
   await check('after the last kill, the file on disk alone holds everything', async () => { await type(4); await saved(p); await app.kill(); await app.start(); eq(await disk(), words); await p.waitForFunction(() => window.unlined.page().session.state === 'saved'); });
   await check('typed with the server down, window closed, opened later: recovered', async () => {
@@ -19,6 +20,23 @@ export default () => suite('Safety', async ({ app, open, ctx, check }) => {
     const q = await open(`#/p/${id}`); await q.waitForSelector('.ProseMirror'); await app.kill();
     await p.locator('.ProseMirror').click(); await p.keyboard.press('Control+End'); await p.keyboard.type(' LEFT'); await q.locator('.ProseMirror').click(); await q.keyboard.press('Control+End'); await q.keyboard.type(' RIGHT'); await sleep(700); await app.start(); await sleep(9000);
     const lib = (await app.api('GET', '/library')).pages, all = (await Promise.all(lib.map((x) => app.api('GET', `/pages/${x.id}`)))).map((d) => JSON.stringify(d.doc)); ok(all.some((d) => d.includes('LEFT')), 'left'); ok(all.some((d) => d.includes('RIGHT')), 'right'); await q.close();
+  });
+  const all = async () => (await Promise.all((await app.api('GET', '/library')).pages.map((x) => app.api('GET', `/pages/${x.id}`)))).map((d) => d.doc.map(textOf).join('|'));
+  const fresh = async () => { const q = await open(); await q.keyboard.press('Control+Alt+n'); await q.waitForSelector('.ProseMirror'); await q.locator('.ProseMirror').click(); return [q, await idOf(q)]; };
+  const outside = async (i, text) => { const d = await app.api('GET', `/pages/${i}`); await app.api('POST', `/pages/${i}/patch`, { pid: `${text}${i}`, base: d.rev, doc: [{ at: d.doc.length, del: 0, ins: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }] }); };
+  await check('stored, but the answer is lost: typing goes on in the same page', async () => {
+    const [q, i] = await fresh(), before = (await all()).length; await q.keyboard.type('ONE '); await saved(q); let lose = 2;
+    await q.route('**/patch', async (r) => { if (lose-- > 0) { await r.fetch(); return r.abort(); } return r.continue(); });
+    await q.keyboard.type('TWO '); await sleep(420); await q.keyboard.type('THREE '); await sleep(700); await q.keyboard.type('FOUR'); await saved(q); eq((await app.api('GET', `/pages/${i}`)).doc.map(textOf), ['ONE TWO THREE FOUR']); eq((await all()).length, before, 'no copy was needed:');
+    lose = 1; await q.keyboard.type(' FIVE '); await sleep(420); await q.keyboard.type('SIX'); await app.kill(); await sleep(500); await q.close({ runBeforeUnload: false }); await app.start(); const again = await open(`#/p/${i}`); await again.waitForSelector('.ProseMirror'); await sleep(500); eq((await app.api('GET', `/pages/${i}`)).doc.map(textOf), ['ONE TWO THREE FOUR FIVE SIX']); eq((await all()).length, before, 'still no copy:'); await again.close();
+  });
+  await check('typing while a change from elsewhere is loading: both are kept', async () => {
+    // Slow answers, so that there is always something typed during each step of putting it right.
+    for (const wait of [60, 200]) {
+      const [q, i] = await fresh(), words = []; await q.keyboard.type(`start${wait} `); await saved(q); await q.route('**/api/pages**', async (r) => { const x = await r.fetch(); await sleep(wait); await r.fulfill({ response: x }).catch(() => {}); });
+      const t = Date.now(); let n = 0, told = false; while (Date.now() - t < 1500) { const w = `x${wait}n${n++}e`; words.push(w); await q.keyboard.type(`${w} `); if (n === 4 && !told) { told = true; await sleep(500 + wait * 2); await outside(i, `theirs${wait}`); } }
+      await saved(q); const got = (await all()).join(' '); eq(words.filter((w) => !got.includes(w)), [], 'missing:'); ok(got.includes(`theirs${wait}`), 'theirs'); await q.close();
+    }
   });
   await check('a file locked by another program is retried, not lost', async () => {
     const { spawn } = await import('node:child_process'); if (process.platform !== 'win32') return;

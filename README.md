@@ -31,7 +31,7 @@ Backend [color: blue] {
 }
 ```
 
-Press `?` anywhere for the keyboard shortcuts.
+Press `?` anywhere for the keyboard shortcuts. Some useful ones on the canvas: `R` rectangle, `C` circle, `D` diamond, `A` arrow, `L` line, `P` pen, `T` text, `.` and `,` to turn what is selected, and `Ctrl+Shift+>` or `Ctrl+Shift+<` for larger or smaller text, which also works in documents.
 
 ## How edits are kept safe
 
@@ -55,6 +55,25 @@ The same app can also run from a small local server, with every page as a file i
 
 You can move, rename and back up these files in Explorer, and Unlined picks the changes up. To stop the server: Settings → Stop Unlined. Settings for a second copy: `UNLINED_VAULT`, `UNLINED_PORT`, `UNLINED_CONFIG`, `UNLINED_CACHE`.
 
+## In your own app
+
+The canvas also works as a live whiteboard inside other web apps, such as a meeting. Everybody in the room draws on the same board. Changes travel over the connection that app already has (WebSocket, Socket.IO, WebRTC and so on), so Unlined needs no server, account or key for it.
+
+```js
+import { createBoard } from 'https://unlined.imaginum.in/sdk/v1/unlined-sdk.js';
+
+const board = await createBoard({
+  container: '#whiteboard',
+  user: { id: 'u42', name: 'Asha' },
+  channel: {
+    send: (text) => socket.emit('whiteboard', text),
+    subscribe: (listener) => { socket.on('whiteboard', listener); },
+  },
+});
+```
+
+**Guide and live demo:** https://unlined.imaginum.in/docs/
+
 ## Working on it
 
 ```
@@ -75,6 +94,10 @@ npm run dev
 | `npm run images` | Redraws the icons and the share image |
 
 `src/web/` stores pages in the browser and `server/` stores them as files; both answer the same requests, defined in `shared/`. `src/canvas/` is the renderer, `src/diagram/` the language and layout, `src/doc/` the editor.
+
+`sdk/` is what other apps load. It puts `/embed/` (`src/embed/`) in a frame and passes messages through. To try it with an app on your computer, run `npm run dev` and pass `server: 'http://localhost:5178'` to `createBoard`.
+
+After a change in `sdk/`, raise the version in `sdk/package.json` and `sdk/unlined-sdk.js`, run `npm run pack:sdk`, and put the new address in `docs/index.html`. Never change or remove a package in `public/sdk/` that has been released: apps check it against a stored checksum.
 
 ## Releasing an update
 

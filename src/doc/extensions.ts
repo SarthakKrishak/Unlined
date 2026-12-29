@@ -13,6 +13,7 @@ import type { Engine } from '../canvas/engine.ts';
 import { LANGS, langOf, tokensOf } from '../lib/highlight.ts';
 import { useLib } from '../lib/library.ts';
 import { embedView } from './embed.ts';
+import { TextStyle } from './look.ts';
 
 export interface DocContext { engine: Engine; openHref(href: string): void; showOnCanvas(id: string): void }
 
@@ -239,7 +240,7 @@ export function moveBlock(e: Editor, dir: 1 | -1): boolean {
 export function extensions(ctx: DocContext | null): AnyExtension[] {
   return [
     StarterKit.configure({ codeBlock: false, trailingNode: false, heading: { levels: [1, 2, 3] }, link: { openOnClick: false, autolink: true, defaultProtocol: 'https', HTMLAttributes: { rel: 'noopener noreferrer', target: null } }, dropcursor: { color: 'var(--accent)', width: 2 }, undoRedo: { depth: 300, newGroupDelay: 400 } }),
-    CodeBlock, Picture, Callout, Embed(ctx), PageLink(ctx), Highlight, TaskList, TaskItem.configure({ nested: true }),
+    CodeBlock, Picture, Callout, Embed(ctx), PageLink(ctx), Highlight, TextStyle, TaskList, TaskItem.configure({ nested: true }),
     TableKit.configure({ table: { resizable: true, lastColumnResizable: false, cellMinWidth: 60 } }), Markdown, Hint, Keys,
   ];
 }

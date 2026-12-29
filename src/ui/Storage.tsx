@@ -45,6 +45,7 @@ export function StorageSettings() {
       <input ref={file} type="file" hidden accept=".zip" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attempt(() => restoreBackup(f)); }} />
     </fieldset>
     <fieldset className="pick"><legend>Updates</legend><p>New versions arrive by themselves.</p><div className="row"><button className="plain" onClick={() => useUpdate.setState({ news: true })}>What’s new</button></div></fieldset>
+    <fieldset className="pick"><legend>For developers</legend><p>The canvas also works as a live whiteboard inside your own app, for example in a meeting.</p><div className="row"><a className="plain" href="/docs/" target="_blank" rel="noopener">Read the guide</a></div></fieldset>
   </>;
 }
 

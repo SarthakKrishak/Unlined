@@ -4,7 +4,7 @@ export interface Ink { soft: string; line: string; solid: string; onSolid: strin
 // name: [light soft, light line, light solid, dark soft, dark line, dark solid]
 const cache = new Map<string, Ink>();
 const P: Record<string, [string, string, string, string, string, string]> = {
-  ink:    ['#F4F4F4', '#5A5A5A', '#404040', '#232323', '#A0A0A0', '#5C5C5C'],
+  ink:    ['#F4F4F4', '', '', '#232323', '', ''], // the colour of text: black on light paper, white on dark
   red:    ['#FBE4E1', '#C2412F', '#CF4B38', '#3A1F1C', '#EE8474', '#B8402F'],
   orange: ['#FCE8D5', '#BF6413', '#D77420', '#392614', '#EFA259', '#B4611A'],
   yellow: ['#FAF0C6', '#987806', '#C79C12', '#332C12', '#E3C04B', '#95760D'],
@@ -21,10 +21,10 @@ const ALIAS: Record<string, string> = {
 };
 /** Colour themes, with what the canvas needs of each: paper, text and selection. The rest is in styles.css. */
 export const LOOKS = {
-  black:    { name: 'Black',    light: ['#FFFFFF', '#171717', '#2563EB'], dark: ['#0A0A0A', '#EDEDED', '#6AA6FF'] },
+  black:    { name: 'Black',    light: ['#FFFFFF', '#0A0A0A', '#2563EB'], dark: ['#0A0A0A', '#FFFFFF', '#6AA6FF'] },
   midnight: { name: 'Midnight', light: ['#FCFDFF', '#16202E', '#1F5FBF'], dark: ['#0F1624', '#E3EAF5', '#7DB0F7'] },
-  violet:   { name: 'Violet',   light: ['#FFFFFF', '#171717', '#6A4BB8'], dark: ['#0A0A0A', '#EDEDED', '#B9A5EF'] },
-  rose:     { name: 'Rose',     light: ['#FFFFFF', '#171717', '#B02A63'], dark: ['#0A0A0A', '#EDEDED', '#F09AC0'] },
+  violet:   { name: 'Violet',   light: ['#FFFFFF', '#0A0A0A', '#6A4BB8'], dark: ['#0A0A0A', '#FFFFFF', '#B9A5EF'] },
+  rose:     { name: 'Rose',     light: ['#FFFFFF', '#0A0A0A', '#B02A63'], dark: ['#0A0A0A', '#FFFFFF', '#F09AC0'] },
   sand:     { name: 'Sand',     light: ['#FDFAF3', '#2A241A', '#8A4B0D'], dark: ['#1B1814', '#EFE8DB', '#E5AE6B'] },
   green:    { name: 'Green',    light: ['#FCFDFC', '#1D2624', '#0A7461'], dark: ['#151A19', '#E6ECEA', '#58C4AF'] },
 } satisfies Record<string, { name: string; light: string[]; dark: string[] }>;
@@ -32,6 +32,8 @@ export type Look = keyof typeof LOOKS;
 export const PAPER: Record<Theme, string> = { light: '', dark: '' };
 export const TEXT: Record<Theme, string> = { light: '', dark: '' };
 export const PICK: Record<Theme, string> = { light: '', dark: '' };
+/** For what should stand back behind the text. */
+export const QUIET: Record<Theme, string> = { light: '#5A5A5A', dark: '#A0A0A0' };
 let look: Look = 'black';
 const lookSubs = new Set<() => void>();
 export const currentLook = () => look;
@@ -86,7 +88,7 @@ export function ink(name: string | undefined, theme: Theme): Ink {
   const p = P[n];
   if (p) {
     const [soft, line, solid] = theme === 'light' ? p.slice(0, 3) : p.slice(3);
-    out = { soft, line, solid, onSolid: '#ffffff', text: n === 'ink' ? TEXT[theme] : mix(line, TEXT[theme], 0.35) };
+    out = { soft, line: line || TEXT[theme], solid: solid || TEXT[theme], onSolid: solid ? '#ffffff' : theme === 'light' ? '#FFFFFF' : '#0A0A0A', text: n === 'ink' ? TEXT[theme] : mix(line, TEXT[theme], 0.35) };
   } else {
     const c = n === 'white' ? '#ffffff' : hexToRgb(n) ? hex(...hexToRgb(n)!) : '#808080';
     const line = readable(c, theme);

@@ -53,6 +53,23 @@ export function shapePath(kind: ShapeKind, x: number, y: number, w: number, h: n
   }
 }
 
+/** The lines or dots that fill a box in a hatched shape. They are clipped to the outline when drawn. */
+export function hatch(kind: 'hatch' | 'cross' | 'dots', w: number, h: number): { lines: string; sw: number; gap: number; dash?: number[] } {
+  let d = '';
+  if (kind === 'dots') { // one dashed line per row costs far less than a circle per dot
+    const gap = Math.max(11, h / 400);
+    for (let y = gap / 2, odd = false; y < h; y += gap, odd = !odd) d += `M${r2(odd ? gap : gap / 2)} ${r2(y)}H${r2(w)}`;
+    return { lines: d, sw: 2.6, gap, dash: [0.01, gap] };
+  }
+  const gap = Math.max(9, (w + h) / 600), step = gap * Math.SQRT2;
+  for (let t = step / 2; t < w + h; t += step) {
+    const x0 = Math.max(0, t - h), x1 = Math.min(t, w);
+    d += `M${r2(x0)} ${r2(t - x0)}L${r2(x1)} ${r2(t - x1)}`;
+    if (kind === 'cross') d += `M${r2(w - x0)} ${r2(t - x0)}L${r2(w - x1)} ${r2(t - x1)}`;
+  }
+  return { lines: d, sw: 1.2, gap };
+}
+
 /** How much of a shape's box its text may use, so words stay inside slanted sides. */
 export function textInset(kind: ShapeKind): [number, number] {
   switch (kind) {

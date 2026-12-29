@@ -1,6 +1,6 @@
 // Turns a diagram model into positions, then into drawing operations.
 import type { Face, Head, Route, ShapeKind } from '../../shared/types.ts';
-import { ink, PAPER, TEXT, type Theme } from '../canvas/colors.ts';
+import { ink, PAPER, QUIET, TEXT, type Theme } from '../canvas/colors.ts';
 import type { Op } from '../canvas/ops.ts';
 import { arcPts, elbow, facing, headPath, linePath, pointAlong, sideOf, trimmed } from '../canvas/route.ts';
 import { edgePoint, ellipsePath, hits, polyPath, ptsBox, rectPath, shapePath, textInset, touch, union, type Box, type Pt } from '../canvas/shapes.ts';
@@ -352,7 +352,7 @@ function drawNode(m: Model, n: PNode, theme: Theme): Op[] {
   if (n.group) {
     const c = ink(p.color, theme);
     const mode = p.colorMode ?? m.style.colorMode;
-    const ops: Op[] = [{ k: 0, d: rectPath(n.x, n.y, n.w, n.h, 10), fill: mode === 'outline' ? undefined : c.solid, o: theme === 'light' ? 0.075 : 0.16, b: n }, { k: 0, d: rectPath(n.x, n.y, n.w, n.h, 10), stroke: c.line, sw: 1.2, o: 0.75, b: n }];
+    const ops: Op[] = [{ k: 0, d: rectPath(n.x, n.y, n.w, n.h, 10), fill: mode === 'outline' ? undefined : c.solid, o: (theme === 'light' ? 0.075 : 0.16) * (c.solid === TEXT[theme] ? 0.5 : 1), b: n }, { k: 0, d: rectPath(n.x, n.y, n.w, n.h, 10), stroke: c.line, sw: 1.2, o: 0.75, b: n }];
     const top = n.y + 10 + (n.lines.length * n.fs * LINE) / 2;
     return ops.concat(p.icon ? [{ k: 3, icon: p.icon, x: n.x + 12, y: top - 10, s: ICON, color: c.line, theme, b: { x: n.x + 12, y: top - 10, w: ICON, h: ICON } }] : [], textOps(n.lines, n.x + 14 + (p.icon ? ICON + 6 : 0), top, n.fs, n.font, c.text, 'left'));
   }
@@ -374,7 +374,7 @@ function drawNode(m: Model, n: PNode, theme: Theme): Op[] {
       if (i) ops.push({ k: 0, d: `M${n.x + 1} ${y - h / 2}H${n.x + n.w - 1}`, stroke: c.line, sw: 0.8, o: 0.25, b: { x: n.x, y: y - h / 2 - 1, w: n.w, h: 2 } });
       ops.push(...textOps([fl.name], n.x + 13, y, n.fs, nameF, TEXT[theme], 'left'));
       if (fl.meta) ops.push(...textOps([fl.meta], n.x + n.w - 12, y, n.fs * 0.82, mono, c.line, 'right'));
-      if (fl.type) ops.push(...textOps([fl.type], n.x + n.w - 12 - (n.cols![2] ? n.cols![2] + 20 : 0), y, n.fs * 0.82, mono, ink('ink', theme).line, 'right'));
+      if (fl.type) ops.push(...textOps([fl.type], n.x + n.w - 12 - (n.cols![2] ? n.cols![2] + 20 : 0), y, n.fs * 0.82, mono, QUIET[theme], 'right'));
     });
     return ops;
   }
@@ -441,7 +441,7 @@ function legendOps(m: Model, area: Box, theme: Theme): { ops: Op[]; box: Box } |
   const x = pos.includes('left') ? area.x - w - 28 : pos.includes('right') ? area.x + area.w + 28 : area.x + (area.w - w) / 2;
   const y = pos === 'top' ? area.y - h - 28 : pos === 'bottom' ? area.y + area.h + 28 : pos.startsWith('top') ? area.y : pos.startsWith('bottom') ? area.y + area.h - h : area.y + (area.h - h) / 2;
   const box = { x, y, w, h };
-  const ops: Op[] = [{ k: 0, d: rectPath(x, y, w, h, 7), fill: PAPER[theme], stroke: ink('ink', theme).line, sw: 0.9, b: box }];
+  const ops: Op[] = [{ k: 0, d: rectPath(x, y, w, h, 7), fill: PAPER[theme], stroke: QUIET[theme], sw: 0.9, b: box }];
   m.legend.items.forEach((it, i) => {
     const cy = y + 8 + row * (i + 0.5), c = ink(it.color, theme);
     if (it.connection) {
@@ -554,7 +554,7 @@ const contains = (m: Model, outer: string, name: string) => { for (let p = m.nod
 function shiftOp(o: Op, dx: number, dy: number): Op {
   const b = o.b && { x: o.b.x + dx, y: o.b.y + dy, w: o.b.w, h: o.b.h };
   if (o.k === 0) return { ...o, dx: (o.dx ?? 0) + dx, dy: (o.dy ?? 0) + dy, b, p: undefined };
-  return { ...o, x: o.x + dx, y: o.y + dy, b };
+  return o.k === 4 ? o : { ...o, x: o.x + dx, y: o.y + dy, b };
 }
 
 export async function layout(m: Model): Promise<Laid> {

@@ -9,7 +9,9 @@ export interface PathOp { k: 0; d: string; fill?: string; stroke?: string; sw?: 
 export interface TextOp { k: 1; s: string; x: number; y: number; w: number; fs: number; font: string; color: string; a: 'left' | 'center' | 'right'; up?: boolean; b?: Box }
 export interface ImageOp { k: 2; src: string; x: number; y: number; w: number; h: number; b?: Box }
 export interface IconOp { k: 3; icon: string; x: number; y: number; s: number; color: string; theme: Theme; b?: Box }
-export type Op = PathOp | TextOp | ImageOp | IconOp;
+/** Lines or dots across the inside of the outline `d`. */
+export interface HatchOp { k: 4; d: string; lines: string; color: string; sw: number; dash?: number[]; gap: number; b?: Box; p?: Path2D; q?: Path2D }
+export type Op = PathOp | TextOp | ImageOp | IconOp | HatchOp;
 
 const images = new Map<string, HTMLImageElement>();
 let onReady: () => void = () => {};
@@ -88,9 +90,22 @@ export function paint(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingCo
         ctx.restore();
         break;
       }
+      case 4: {
+        const p = (op.p ??= new Path2D(op.d)), g = ctx.globalAlpha;
+        if (op.gap * scale < 3) { ctx.globalAlpha = g * 0.2; ctx.fillStyle = op.color; ctx.fill(p, 'evenodd'); ctx.globalAlpha = g; break; } // too fine to tell apart
+        ctx.save();
+        ctx.clip(p, 'evenodd');
+        ctx.globalAlpha = g * HATCH_ALPHA; ctx.strokeStyle = op.color; ctx.lineWidth = op.sw;
+        if (op.dash) ctx.setLineDash(op.dash);
+        ctx.stroke((op.q ??= new Path2D(op.lines)));
+        ctx.restore();
+        break;
+      }
     }
   }
 }
+const HATCH_ALPHA = 0.5;
+let clips = 0;
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export function opsToSvg(ops: Op[], hrefs: Map<string, string>): string {
@@ -106,6 +121,9 @@ export function opsToSvg(ops: Op[], hrefs: Map<string, string>): string {
       out += `<text x="${op.x}" y="${op.y}" fill="${op.color}" font-family="${esc(m?.[3] ?? 'sans-serif')}" font-size="${op.fs}" font-weight="${m?.[1] ?? 400}" text-anchor="${anchor}" dominant-baseline="central"${op.up ? ` transform="rotate(-90 ${op.x} ${op.y})"` : ''} xml:space="preserve">${esc(op.s)}</text>`;
     } else if (op.k === 2) {
       out += `<image href="${esc(hrefs.get(op.src) ?? op.src)}" x="${op.x}" y="${op.y}" width="${op.w}" height="${op.h}" preserveAspectRatio="none"/>`;
+    } else if (op.k === 4) {
+      const id = `h${++clips}`; // several pictures may end up in one document
+      out += `<clipPath id="${id}"><path d="${op.d}" clip-rule="evenodd"/></clipPath><path d="${op.lines}" clip-path="url(#${id})" fill="none" stroke="${op.color}" stroke-width="${op.sw}" stroke-linecap="round" opacity="${HATCH_ALPHA}"${op.dash ? ` stroke-dasharray="${op.dash.join(' ')}"` : ''}/>`;
     } else {
       const art = iconArt(op.icon, op.color, op.theme);
       if (!art) continue;

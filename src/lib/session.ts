@@ -2,7 +2,7 @@
 // confirmed that it is on disk. Edits on their way are also kept as a draft in case either side dies.
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { diffList, isEmptyPatch, uid } from '../../shared/content.ts';
-import type { Block, El, PageData, PageMeta, Patch } from '../../shared/types.ts';
+import type { Block, El, PageData, PageMeta, PageRow, Patch } from '../../shared/types.ts';
 import { Scene } from '../canvas/scene.ts';
 import { api, ApiError } from './api.ts';
 import { recoverDraft, type Draft } from './drafts.ts';
@@ -27,7 +27,9 @@ export class Session {
    *  editor pads what it loads (an empty page becomes one blank line), which must not count as an edit. */
   private ackDoc: readonly PMNode[] | null = null; private seenDoc: readonly PMNode[] | null = null;
   private ackEls: Map<string, El>;
-  private timer = 0; private firstEdit = 0; private sending: Promise<void> | null = null; private going: { patch: Patch; doc: readonly PMNode[] | null; els: Map<string, El> } | null = null; private leaving = false; private retry = 500; private retryTimer = 0;
+  private timer = 0; private firstEdit = 0; private sending: Promise<void> | null = null; private going: { patch: Patch; doc: readonly PMNode[] | null; els: Map<string, El> } | null = null; private leaving = false;
+  /** A save that got no answer. It may have been stored all the same, so it is sent again as it was: the store knows it by its id. */
+  private unsure: Session['going'] = null; private retry = 500; private retryTimer = 0;
   private pulling = false; private closed = false;
   private subs = new Set<() => void>(); private ver = 0;
   private off: (() => void)[] = [];
@@ -108,34 +110,38 @@ export class Session {
       await this.sending.catch(() => {}); if (this.pending() && !this.closed) return this.flush(leaving);
       return;
     }
-    const d = this.diff();
+    const again = this.unsure, d = again ?? this.diff();
     this.firstEdit = 0;
     if (isEmptyPatch(d.patch)) { this.setState('saved'); return; }
     this.setState(this.state === 'offline' ? 'offline' : 'saving');
     this.going = d;
     this.sending = this.send(d, leaving).finally(() => { this.sending = null; this.going = null; });
     await this.sending;
+    if (again && !this.unsure && this.state === 'saved' && this.pending()) return this.flush(leaving);
     if (!this.closed && this.state === 'saved' && this.pending()) this.touch();
   }
   private keep(d: Pick<Draft, 'patch' | 'next'>) { return idb.set('drafts', this.id, { ...d, title: this.meta.title, at: Date.now() } satisfies Draft).catch(() => {}); }
   private async send(d: ReturnType<Session['diff']>, leaving: boolean) {
     // Keep a draft first. It is dropped once the page store says the edit is on disk.
-    const kept = this.keep({ patch: d.patch });
+    const again = d === this.unsure, next = again ? this.diff(this.after(d, this.rev + 1)).patch : null;
+    const kept = this.keep({ patch: d.patch, ...(next && !isEmptyPatch(next) ? { next } : {}) });
     if (!leaving) await kept;
     try {
       const small = leaving && JSON.stringify(d.patch).length < 60_000; // browsers cap what may outlive a tab
       const r = await api<{ rev: number; updated: number }>('POST', `/pages/${this.id}/patch`, d.patch, { keepalive: small });
+      this.unsure = null;
       const k = this.after(d, r.rev);
       this.rev = k.rev; this.ackEls = k.els; this.ackDoc = k.ack; this.seenDoc = k.seen;
       this.meta = { ...this.meta, updated: r.updated };
       this.retry = 500;
       await kept;
-      const rest = this.leaving ? this.diff().patch : null;
+      const rest = this.leaving || again ? this.diff().patch : null;
       await (rest && !isEmptyPatch(rest) ? this.keep({ patch: rest }) : idb.del('drafts', this.id).catch(() => {}));
       this.state = 'saved'; this.notify();
     } catch (e) {
-      const err = e as ApiError;
-      if (err.status === 409) return this.conflict();
+      let err = e as ApiError;
+      this.unsure = err.status === 0 ? d : null;
+      if (err.status === 409) try { return await this.conflict(); } catch (x) { err = x as ApiError; }
       if (err.status === 404) { this.say('This page was deleted or moved out of the folder. Your latest text is still open here; copy it somewhere safe.'); this.setState('offline'); return; }
       this.setState('offline');
       if (err.status > 0) this.say(`Not saved yet: ${err.message}. Trying again.`);
@@ -145,22 +151,35 @@ export class Session {
   }
   /** The page also changed somewhere else. Keep both: ours becomes a copy, then the newest loads. */
   private async conflict() {
-    await api('POST', '/pages', { title: `${this.meta.title} (my edits)`, folder: this.folder, doc: this.blocks(), canvas: [...this.scene.els.values()] });
+    const here = (rev = -1): Known => { const doc = this.doc?.().content.content ?? null; return { rev, ack: doc, seen: doc, els: new Map(this.scene.els) }; };
+    let copy = here();
+    const { id } = await api<PageRow>('POST', '/pages', { title: `${this.meta.title} (my edits)`, folder: this.folder, doc: this.blocks(), canvas: [...this.scene.els.values()] });
+    // Typing goes on meanwhile. The copy gets all of it before the page is replaced.
+    await this.load(async () => {
+      for (let d = this.diff(copy); !isEmptyPatch(d.patch); d = this.diff(copy)) {
+        const now = here();
+        if (copy.rev < 0) d.patch.base = (await api<PageData>('GET', `/pages/${id}`)).rev;
+        now.rev = (await api<{ rev: number }>('POST', `/pages/${id}/patch`, d.patch)).rev; copy = now;
+      }
+      return true;
+    });
     await idb.del('drafts', this.id).catch(() => {});
-    await this.load();
     this.say(`This page was edited in two places at once. Your version was saved next to it as "${this.meta.title} (my edits)".`);
   }
   private async pull(ifNewer = false) {
     if (this.pulling || this.closed || this.sending || this.pending()) return; // our own save will settle it
-    try { await this.load(ifNewer); } catch { /* the next event tries again */ }
+    // Whoever types while the page is on its way keeps what they typed: saving it then finds the change and sorts it out.
+    try { await this.load((d) => !(ifNewer && d.rev === this.rev) && !this.sending && !this.pending()); } catch { /* the next event tries again */ }
   }
-  private async load(ifNewer = false) {
+  /** Replaces what is open by what is stored, unless `may` says no once it is here. */
+  private async load(may?: (d: PageData) => boolean | Promise<boolean>) {
     const d = await api<PageData>('GET', `/pages/${this.id}`);
-    if (ifNewer && d.rev === this.rev) return;
-    if (ifNewer && this.pending()) return;
+    if (may && !(await may(d))) return;
     this.pulling = true;
     try {
-      this.rev = d.rev; this.meta = d.meta; this.folder = d.folder;
+      // First, because it fails if this version cannot read the page. Then nothing here has changed yet.
+      this.replaceDoc?.(d.doc);
+      this.unsure = null; this.rev = d.rev; this.meta = d.meta; this.folder = d.folder;
       const next = new Map(d.canvas.map((e) => [e.id, e]));
       const same = (a: El | undefined, b: El) => !!a && JSON.stringify(a) === JSON.stringify(b);
       const c = new Map<string, El | null>();
@@ -168,7 +187,7 @@ export class Session {
       for (const id of this.scene.els.keys()) if (!next.has(id)) c.set(id, null);
       this.scene.change(c, { history: false, route: false });
       this.ackEls = new Map(this.scene.els);
-      if (this.replaceDoc) { this.replaceDoc(d.doc); this.settle(d.doc.length); } else this.initial = d.doc;
+      if (this.replaceDoc) this.settle(d.doc.length); else this.initial = d.doc;
     } finally { this.pulling = false; }
     this.state = 'saved'; this.notify();
   }

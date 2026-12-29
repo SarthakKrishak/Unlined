@@ -13,4 +13,4 @@ async function load(families: string[], text = '') {
 export const faces = (text?: string) => load(Object.values(FAMILY), text);
 /** The face of the app itself, which is all the page list needs. */
 export const uiFace = () => load([FAMILY.sans]);
-document.fonts.addEventListener('loadingdone', forgetWidths);
+if (typeof document !== 'undefined') document.fonts.addEventListener('loadingdone', forgetWidths);

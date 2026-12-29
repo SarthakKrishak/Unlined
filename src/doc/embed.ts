@@ -7,6 +7,7 @@ import { paint } from '../canvas/ops.ts';
 import { pictureOf } from '../canvas/picture.ts';
 import { outer } from '../canvas/scene.ts';
 import { grow, union, type Box } from '../canvas/shapes.ts';
+import { place } from '../canvas/turn.ts';
 import type { DocContext } from './extensions.ts';
 
 export function titleOf(e: El | undefined, engine: Engine): string {
@@ -51,7 +52,7 @@ export function embedView(ctx: DocContext): NodeViewRenderer {
       c.lineCap = 'round'; c.lineJoin = 'round';
       for (const x of list) {
         const s = z * dpr * (x.type === 'diagram' ? (x.k ?? 1) : 1);
-        c.setTransform(s, 0, 0, s, (x.x - box.x + ox) * z * dpr, (x.y - box.y) * z * dpr);
+        place(c, x, (x.x - box.x + ox) * z * dpr, (x.y - box.y) * z * dpr, s);
         c.globalAlpha = x.opacity ?? 1;
         paint(c, pictureOf(x, engine.theme), s);
       }

@@ -2,16 +2,18 @@ import { Editor } from '@tiptap/core';
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AArrowUp, Bold, ChevronDown, Code, Heading1, Heading2, Heading3, Highlighter, Image as ImageIcon, Info, Italic, Link2, List, ListChecks, ListOrdered, ListTree, Minus, Pilcrow, Plus, Quote, Shapes, SquareCode, Strikethrough, Table as TableIcon, Trash, Underline } from 'lucide-react';
+import { AArrowDown, AArrowUp, ALargeSmall, Bold, CalendarDays, ChevronDown, Code, Heading1, Heading2, Heading3, Highlighter, Image as ImageIcon, Info, Italic, Link2, List, ListChecks, ListOrdered, ListTree, Minus, Pilcrow, Plus, Quote, Shapes, SquareCode, Strikethrough, Table as TableIcon, Trash, Underline } from 'lucide-react';
 import type { Block, El } from '../../shared/types.ts';
 import type { Engine } from '../canvas/engine.ts';
 import { api, isImage, uploadImage } from '../lib/api.ts';
 import { useLib } from '../lib/library.ts';
 import type { Session } from '../lib/session.ts';
-import { usePrefs } from '../lib/prefs.ts';
+import { usePrefs, useTheme } from '../lib/prefs.ts';
+import { Colors } from '../ui/Colors.tsx';
 import { Btn, Menu, toast } from '../ui/kit.tsx';
 import { titleOf } from './embed.ts';
 import { extensions, hrefOf } from './extensions.ts';
+import { lookOf, recolor, resize, setSize } from './look.ts';
 import { looksLikeMarkdown, parseMarkdown } from './markdown.ts';
 
 interface Heading { text: string; level: number; index: number; n: number }
@@ -136,7 +138,8 @@ function useEditorTick(editor: Editor, delay = 0, look?: () => string) {
 
 const MARKED = ['heading', 'codeBlock', 'blockquote', 'bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'bulletList', 'orderedList', 'taskList', 'table'];
 function DocBar({ editor, engine, toc, setToc, pickImage }: { editor: Editor; engine: Engine; toc: boolean; setToc(b: boolean): void; pickImage(): void }) {
-  useEditorTick(editor, 60, () => MARKED.map((n) => (editor.isActive(n) ? n + (n === 'heading' ? editor.getAttributes(n).level : '') : '')).join());
+  useEditorTick(editor, 60, () => MARKED.map((n) => (editor.isActive(n) ? n + (n === 'heading' ? editor.getAttributes(n).level : '') : '')).join() + Object.values(lookOf(editor)));
+  const theme = useTheme(), look = lookOf(editor);
   const on = (n: string, a?: any) => editor.isActive(n, a);
   const c = () => editor.chain().focus();
   const kind = on('heading', { level: 1 }) ? 'Heading 1' : on('heading', { level: 2 }) ? 'Heading 2' : on('heading', { level: 3 }) ? 'Heading 3' : on('codeBlock') ? 'Code' : on('blockquote') ? 'Quote' : 'Text';
@@ -149,6 +152,8 @@ function DocBar({ editor, engine, toc, setToc, pickImage }: { editor: Editor; en
         { label: 'Quote', icon: Quote, run: () => c().toggleBlockquote().run() }, { label: 'Callout', icon: Info, run: () => c().wrapIn('callout').run() }, { label: 'Code block', icon: SquareCode, keys: 'Ctrl Alt C', run: () => c().toggleNode('codeBlock', 'paragraph').run() },
       ]} />
       <i />
+      <Colors text custom={false} title="Text colour" theme={theme} value={look.c ?? 'ink'} pick={(x) => recolor(editor, x)} />
+      <Menu label={<ALargeSmall size={18} strokeWidth={1.9} />} title="Text size" items={[{ label: 'Larger', icon: AArrowUp, keys: 'Ctrl Shift >', run: () => resize(editor, 1) }, { label: 'Smaller', icon: AArrowDown, keys: 'Ctrl Shift <', run: () => resize(editor, -1) }, { label: 'Normal size', on: !look.fs, run: () => setSize(editor, null) }, { line: true }, ...[12, 14, 16, 18, 20, 24, 28, 32, 40, 48].map((n) => ({ label: String(n), on: look.fs === n, run: () => setSize(editor, n) }))]} />
       <Btn icon={Bold} title="Bold (Ctrl+B)" on={on('bold')} run={() => c().toggleBold().run()} />
       <Btn icon={Italic} title="Italic (Ctrl+I)" on={on('italic')} run={() => c().toggleItalic().run()} />
       <Btn icon={Underline} title="Underline (Ctrl+U)" on={on('underline')} run={() => c().toggleUnderline().run()} />
@@ -206,7 +211,8 @@ function Backlinks({ id, session, openHref }: { id: string; session: Session; op
 }
 
 function Bubble({ editor, openHref }: { editor: Editor; openHref(h: string): void }) {
-  useEditorTick(editor, 30, () => { const { from, to, empty } = editor.state.selection, href = editor.getAttributes('link').href ?? ''; return empty && !href ? '' : [from, to, href, editor.isFocused, MARKED.map((n) => +editor.isActive(n)).join('')].join(); });
+  useEditorTick(editor, 30, () => { const { from, to, empty } = editor.state.selection, href = editor.getAttributes('link').href ?? ''; return empty && !href ? '' : [from, to, href, editor.isFocused, MARKED.map((n) => +editor.isActive(n)).join(''), lookOf(editor).c].join(); });
+  const theme = useTheme();
   const [link, setLink] = useState<string | null>(null), [down, setDown] = useState(false);
   const { from, to, empty } = editor.state.selection;
   useEffect(() => { const d = (e: PointerEvent) => setDown(editor.view.dom.contains(e.target as Node)), u = () => setDown(false); window.addEventListener('pointerdown', d); window.addEventListener('pointerup', u); return () => { window.removeEventListener('pointerdown', d); window.removeEventListener('pointerup', u); }; }, [editor]);
@@ -226,7 +232,7 @@ function Bubble({ editor, openHref }: { editor: Editor; openHref(h: string): voi
     <div className="bubble" style={{ left: x, top: y }} onMouseDown={(e) => { if (!(e.target as HTMLElement).closest('input')) e.preventDefault(); }}>
       {link !== null ? <form onSubmit={(e) => { e.preventDefault(); save(); }}><input autoFocus value={link} placeholder="Paste a link" aria-label="Link address" onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setLink(null); editor.commands.focus(); } }} /><button>Save</button></form>
         : empty && href ? <><a href={href} onClick={(e) => { e.preventDefault(); openHref(href); }}>{href.slice(0, 48)}</a><button onClick={() => setLink(href)}>Edit</button><button onClick={() => c().extendMarkRange('link').unsetLink().run()}>Remove</button></>
-          : <><Btn icon={Bold} title="Bold" on={editor.isActive('bold')} run={() => c().toggleBold().run()} /><Btn icon={Italic} title="Italic" on={editor.isActive('italic')} run={() => c().toggleItalic().run()} /><Btn icon={Strikethrough} title="Strikethrough" on={editor.isActive('strike')} run={() => c().toggleStrike().run()} /><Btn icon={Highlighter} title="Highlight" on={editor.isActive('highlight')} run={() => c().toggleHighlight().run()} /><Btn icon={Code} title="Inline code" on={editor.isActive('code')} run={() => c().toggleCode().run()} /><Btn icon={Link2} title="Link (Ctrl+K)" on={!!href} run={() => setLink(href ?? '')} /><i /><Btn icon={Heading1} title="Heading 1" on={editor.isActive('heading', { level: 1 })} run={() => c().toggleHeading({ level: 1 }).run()} /><Btn icon={Heading2} title="Heading 2" on={editor.isActive('heading', { level: 2 })} run={() => c().toggleHeading({ level: 2 }).run()} /></>}
+          : <><Colors text custom={false} title="Text colour" theme={theme} value={lookOf(editor).c ?? 'ink'} pick={(x) => recolor(editor, x)} /><Btn icon={Bold} title="Bold" on={editor.isActive('bold')} run={() => c().toggleBold().run()} /><Btn icon={Italic} title="Italic" on={editor.isActive('italic')} run={() => c().toggleItalic().run()} /><Btn icon={Strikethrough} title="Strikethrough" on={editor.isActive('strike')} run={() => c().toggleStrike().run()} /><Btn icon={Highlighter} title="Highlight" on={editor.isActive('highlight')} run={() => c().toggleHighlight().run()} /><Btn icon={Code} title="Inline code" on={editor.isActive('code')} run={() => c().toggleCode().run()} /><Btn icon={Link2} title="Link (Ctrl+K)" on={!!href} run={() => setLink(href ?? '')} /><i /><Btn icon={Heading1} title="Heading 1" on={editor.isActive('heading', { level: 1 })} run={() => c().toggleHeading({ level: 1 }).run()} /><Btn icon={Heading2} title="Heading 2" on={editor.isActive('heading', { level: 2 })} run={() => c().toggleHeading({ level: 2 }).run()} /></>}
     </div>
   );
 }
@@ -266,7 +272,7 @@ function Typeahead({ editor, engine, pageId, pickImage }: { editor: Editor; engi
         { label: 'Bulleted list', icon: List, words: 'ul points', run: (e) => e.chain().focus().toggleBulletList().run() }, { label: 'Numbered list', icon: ListOrdered, words: 'ol', run: (e) => e.chain().focus().toggleOrderedList().run() }, { label: 'Checklist', icon: ListChecks, words: 'todo task', run: (e) => e.chain().focus().toggleTaskList().run() },
         { label: 'Code block', icon: SquareCode, words: 'snippet', run: (e) => e.chain().focus().setNode('codeBlock').run() }, { label: 'Table', icon: TableIcon, words: 'grid', run: (e) => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }, { label: 'Image', icon: ImageIcon, words: 'picture photo', run: pickImage },
         { label: 'Callout', icon: Info, words: 'note tip warning', run: (e) => e.chain().focus().wrapIn('callout').run() }, { label: 'Quote', icon: Quote, words: 'blockquote', run: (e) => e.chain().focus().toggleBlockquote().run() }, { label: 'Divider', icon: Minus, words: 'line rule', run: (e) => e.chain().focus().setHorizontalRule().run() },
-        { label: 'Today’s date', icon: AArrowUp, words: 'date time', run: put(new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) + ' ') },
+        { label: 'Today’s date', icon: CalendarDays, words: 'date time', run: put(new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) + ' ') },
         ...[...engine.scene.els.values()].filter((x) => x.type === 'figure' || x.type === 'diagram').map((x): Pick => ({ label: titleOf(x, engine), hint: 'From the canvas', icon: Shapes, words: 'figure diagram embed canvas', run: put([{ type: 'embed', attrs: { ref: x.id } }]) })),
       ];
       return all.filter((p) => `${p.label} ${p.words ?? ''}`.toLowerCase().includes(st.q)).slice(0, 40);

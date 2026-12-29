@@ -3,14 +3,17 @@
 import { uid } from '../../shared/content.ts';
 import type { El, LineEl } from '../../shared/types.ts';
 import { carryPicture, fit, lineLabelBox, routeLine } from './picture.ts';
-import { grow, union, type Box } from './shapes.ts';
+import { grow, inside, union, type Box } from './shapes.ts';
+import { boxOf } from './turn.ts';
 
 export type Changes = Map<string, El | null>;
-interface Step { before: Changes; after: Changes; merge?: string; at: number; sel: string[] }
+/** Who a change comes from: this person, a diagram that finished its layout, or other people on a shared board. */
+export type By = 'me' | 'layout' | 'others';
+interface Step { before: Changes; after: Changes; merge?: string; hold?: object; at: number; sel: string[] }
 
 /** The area an element may paint, which is a little more than its box. */
 export function outer(el: El): Box {
-  let b = grow(el, 'sw' in el ? 10 + el.sw * 4 : 8);
+  let b = grow(boxOf(el), 'sw' in el ? 10 + el.sw * 4 : 8);
   if (el.type === 'figure') b = { x: b.x, y: b.y - 24, w: Math.max(b.w, 400), h: b.h + 24 };
   if (el.type === 'line') { const l = lineLabelBox(el); if (l) b = union(b, grow(l, 2)); }
   if (el.type === 'icon' && el.label) b = grow(b, 60);
@@ -24,10 +27,12 @@ export class Scene {
   private bound = new Map<string, Set<string>>(); // element -> connectors attached to it
   private past: Step[] = [];
   private future: Step[] = [];
-  private subs = new Set<(changed: Changes, before: Changes) => void>();
+  private subs = new Set<(changed: Changes, before: Changes, by: By) => void>();
   readonly = false;
+  /** Set when other people work on the same items. Undo then takes back only what this person changed. */
+  shared = false;
 
-  subscribe(fn: (changed: Changes, before: Changes) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
+  subscribe(fn: (changed: Changes, before: Changes, by: By) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
   get(id: string) { return this.els.get(id); }
 
   /** Elements from back to front. */
@@ -47,7 +52,7 @@ export class Scene {
     this.sorted = null; this.past = []; this.future = [];
     this.bound.clear();
     for (const e of list) this.bind(e, true);
-    for (const s of this.subs) s(new Map(this.els), before);
+    for (const s of this.subs) s(new Map(this.els), before, 'me');
   }
   private bind(e: El | null | undefined, on: boolean) {
     if (e?.type !== 'line') return;
@@ -64,33 +69,42 @@ export class Scene {
   }
 
   /** Applies changes as one undoable step. Connectors follow whatever they are attached to. */
-  change(input: Changes, o: { history?: boolean; merge?: string; sel?: Iterable<string>; route?: boolean } = {}) {
+  change(input: Changes, o: { history?: boolean; merge?: string; /** What belongs to one movement of the hand is one step back, however long it takes. */ hold?: object; sel?: Iterable<string>; route?: boolean; by?: By } = {}) {
     if (this.readonly || !input.size) return;
     const next: Changes = new Map();
     for (const [id, e] of input) next.set(id, e && fit(e));
-    if (o.route !== false) {
-      const lookup = (id: string) => { const n = next.get(id); return n === undefined ? this.els.get(id) : n ?? undefined; };
-      const touched = new Set<string>();
-      for (const [id, e] of next) { if (e?.type === 'line') touched.add(id); for (const l of this.bound.get(id) ?? []) touched.add(l); }
-      for (const id of touched) { const l = lookup(id); if (l?.type === 'line') next.set(id, routeLine(l, lookup)); }
-    }
+    if (o.route !== false) this.reroute(next);
     const before: Changes = new Map();
     for (const id of next.keys()) before.set(id, this.els.get(id) ?? null);
     this.apply(next);
     if (o.history !== false) {
       const last = this.past[this.past.length - 1];
       const now = Date.now();
-      if (o.merge && last?.merge === o.merge && now - last.at < 1200) {
+      if (last && (o.hold ? last.hold === o.hold : o.merge && last.merge === o.merge && now - last.at < 1200)) {
         for (const [id, e] of before) if (!last.before.has(id)) last.before.set(id, e);
         for (const [id, e] of next) last.after.set(id, e);
         last.at = now;
       } else {
-        this.past.push({ before, after: next, merge: o.merge, at: now, sel: [...(o.sel ?? [])] });
+        this.past.push({ before, after: next, merge: o.merge, hold: o.hold, at: now, sel: [...(o.sel ?? [])] });
         if (this.past.length > 400) this.past.shift();
       }
       this.future = [];
     }
-    for (const s of this.subs) s(next, before);
+    for (const s of this.subs) s(next, before, o.by ?? 'me');
+  }
+  /** Puts in what other people did, exactly as it is. It is not theirs to undo, so it is no step here. */
+  take(input: Changes) {
+    if (!input.size) return;
+    const before: Changes = new Map();
+    for (const id of input.keys()) before.set(id, this.els.get(id) ?? null);
+    this.apply(input);
+    for (const s of this.subs) s(input, before, 'others');
+  }
+  private reroute(next: Changes) {
+    const lookup = (id: string) => { const n = next.get(id); return n === undefined ? this.els.get(id) : n ?? undefined; };
+    const touched = new Set<string>();
+    for (const [id, e] of next) { if (e?.type === 'line') touched.add(id); for (const l of this.bound.get(id) ?? []) touched.add(l); }
+    for (const id of touched) { const l = lookup(id); if (l?.type === 'line') next.set(id, routeLine(l, lookup)); }
   }
   private apply(changes: Changes) {
     let resort = false;
@@ -99,7 +113,7 @@ export class Scene {
       const old = this.els.get(id);
       this.bind(old, false);
       if (!e) { this.els.delete(id); resort ||= !!old; continue; }
-      if (old && old.w === e.w && old.h === e.h && (old.x !== e.x || old.y !== e.y) && sameLook(old, e)) carryPicture(old, e);
+      if (old && old.w === e.w && old.h === e.h && (old.x !== e.x || old.y !== e.y || old.rot !== e.rot) && sameLook(old, e)) carryPicture(old, e);
       this.els.set(id, e);
       this.bind(e, true);
       const i = this.index?.get(id);
@@ -119,12 +133,13 @@ export class Scene {
     if (!s) return null;
     to.push(s);
     s.merge = undefined;
-    const target = s[side];
+    const target = s[side], left = s[side === 'before' ? 'after' : 'before'];
+    const next: Changes = new Map([...target].map(([id, to]) => { const e = this.shared ? rebase(this.els.get(id) ?? null, left.get(id) ?? null, to) : to; return [id, e?.type === 'diagram' ? fit(e) : e]; }));
+    if (this.shared) this.reroute(next);
     const old: Changes = new Map();
-    for (const id of target.keys()) old.set(id, this.els.get(id) ?? null);
-    const next: Changes = new Map([...target].map(([id, e]) => [id, e?.type === 'diagram' ? fit(e) : e]));
+    for (const id of next.keys()) old.set(id, this.els.get(id) ?? null);
     this.apply(next);
-    for (const f of this.subs) f(next, old);
+    for (const f of this.subs) f(next, old, 'me');
     return [...target].filter(([, e]) => e).map(([id]) => id);
   }
 
@@ -139,12 +154,18 @@ export class Scene {
   }
   within(f: Box): El[] {
     const out: El[] = [];
-    for (const e of this.els.values()) if (e !== f && !e.locked && e.x >= f.x && e.y >= f.y && e.x + e.w <= f.x + f.w && e.y + e.h <= f.y + f.h) out.push(e);
+    for (const e of this.els.values()) if (e !== f && !e.locked && inside(f, boxOf(e))) out.push(e);
     return out;
+  }
+  /** Whether something lies within this item, which makes it a frame around other things. Lines across it do not count. */
+  holds(f: El): boolean {
+    const b = boxOf(f);
+    for (const e of this.els.values()) if (e !== f && e.type !== 'line' && inside(b, boxOf(e))) return true;
+    return false;
   }
   bounds(ids?: Iterable<string>): Box | null {
     let b: Box | null = null;
-    for (const e of ids ? [...ids].map((i) => this.els.get(i)) : this.els.values()) if (e) b = union(b, e);
+    for (const e of ids ? [...ids].map((i) => this.els.get(i)) : this.els.values()) if (e) b = union(b, boxOf(e));
     return b;
   }
   /** Copies elements with new ids, keeping groups and connections between them intact. */
@@ -159,6 +180,14 @@ export class Scene {
     });
   }
 }
+/** Goes from one state of an item to another, but keeps what somebody else has changed on it since. */
+function rebase(now: El | null, from: El | null, to: El | null): El | null {
+  if (now === from || !to || !from) return to;
+  if (!now) return null; // somebody deleted it
+  const out: any = { ...now }, a: any = from, b: any = to;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k])) { if (b[k] === undefined) delete out[k]; else out[k] = b[k]; }
+  return out;
+}
 export function shiftLine(l: LineEl, dx: number, dy: number, remap?: (id: string) => string | undefined): LineEl {
   const m = (p: [number, number]): [number, number] => [p[0] + dx, p[1] + dy];
   const out: LineEl = { ...l, a: m(l.a), b: m(l.b) };
@@ -171,8 +200,9 @@ export function moveEl(e: El, dx: number, dy: number): El {
   const m = { ...e, x: e.x + dx, y: e.y + dy };
   return m.type === 'line' ? shiftLine(m, dx, dy) : m;
 }
+const PLACE = new Set(['x', 'y', 'z', 'rot']);
 function sameLook(a: any, b: any): boolean {
-  for (const k in b) if (k !== 'x' && k !== 'y' && k !== 'z' && a[k] !== b[k]) return false;
-  for (const k in a) if (!(k in b)) return false;
+  for (const k in b) if (!PLACE.has(k) && a[k] !== b[k]) return false;
+  for (const k in a) if (!PLACE.has(k) && !(k in b)) return false;
   return true;
 }

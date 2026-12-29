@@ -23,6 +23,17 @@ export async function refreshLibrary() {
 }
 export function putPage(p: PageRow) { useLib.setState((s) => ({ pages: new Map(s.pages).set(p.id, p) })); }
 
+/** Goes up when pages can hold something older versions of the app do not know. */
+const FORMAT = 2;
+/** Tabs that still run an older version reload before such a page reaches them, so they cannot save over it. */
+export function needNewest() {
+  if (!WEB) return;
+  try { if (Number(localStorage.getItem('unlined-format')) >= FORMAT) return; localStorage.setItem('unlined-format', String(FORMAT)); } catch { /* then they are told each time */ }
+  const c = new BroadcastChannel('unlined-pages');
+  c.postMessage({ t: 'reset', format: FORMAT } satisfies LiveEvent);
+  c.close();
+}
+
 let started = false;
 export function startLibrary() {
   if (started) return;
@@ -36,7 +47,7 @@ export function startLibrary() {
 function live(e: LiveEvent) {
   if (e.t === 'pages') useLib.setState((s) => { const pages = new Map(s.pages); for (const id of e.del) pages.delete(id); for (const p of e.put) pages.set(p.id, p); return { pages }; });
   else if (e.t === 'folders') useLib.setState({ folders: e.folders });
-  else if (e.t === 'reset') location.replace('/');
+  else if (e.t === 'reset') { if (!e.format) location.replace('/'); else if (e.format > FORMAT) location.reload(); }
   else if (e.by !== CLIENT) for (const f of pageSubs) f(e.id, e.rev, e.by);
 }
 /** Resolves once the list of pages is known, or after a few seconds if something is in the way. */

@@ -59,7 +59,7 @@ export type Face = 'hand' | 'sans' | 'mono';
 export type Align = 'left' | 'center' | 'right';
 export type Head = 'none' | 'arrow' | 'triangle' | 'dot' | 'bar';
 export type Route = 'elbow' | 'straight' | 'arc';
-export type FillMode = 'soft' | 'solid' | 'none';
+export type FillMode = 'none' | 'soft' | 'solid' | 'hatch' | 'cross' | 'dots';
 
 export interface Base {
   id: string;
@@ -70,6 +70,8 @@ export interface Base {
   locked?: boolean;
   opacity?: number;
   link?: string;
+  /** Turned clockwise about its middle, in degrees. The box above is the one before turning. */
+  rot?: number;
 }
 export interface TextStyle { text?: string; face?: Face; fs?: number; align?: Align; bold?: boolean; tc?: string }
 
@@ -114,4 +116,4 @@ export type LiveEvent =
   | { t: 'pages'; put: PageRow[]; del: string[] }
   | { t: 'folders'; folders: string[] }
   | { t: 'page'; id: string; rev: number; by: string }
-  | { t: 'reset' };
+  | { t: 'reset'; format?: number };

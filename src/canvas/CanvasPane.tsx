@@ -1,29 +1,42 @@
 import { memo, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, ArrowUpRight, Bold, ChevronDown, Circle, Code, Copy, Diamond, Ellipsis, Eraser, Frame, Hand, ImageDown, Link2, Lock, Map as MapIcon, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, Slash, Square, StickyNote, Trash, Type, Undo2, LockOpen } from 'lucide-react';
-import type { El, LineEl, ShapeEl } from '../../shared/types.ts';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, ArrowUpRight, Bold, ChevronDown, Circle, Code, Copy, Diamond, Ellipsis, Eraser, Frame, Hand, ImageDown, Link2, Lock, Map as MapIcon, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, RotateCw, Slash, Square, StickyNote, Trash, Type, Undo2, LockOpen } from 'lucide-react';
+import type { El, FillMode, LineEl, ShapeEl } from '../../shared/types.ts';
 import { SHAPES } from '../diagram/parse.ts';
 import { download } from '../lib/download.ts';
 import { LANGS } from '../lib/highlight.ts';
 import { usePrefs, setPrefs } from '../lib/prefs.ts';
 import type { Session } from '../lib/session.ts';
+import { Colors } from '../ui/Colors.tsx';
 import { askText, attempt, Btn, Menu, MenuList, toast, type Item } from '../ui/kit.tsx';
 import { late } from '../ui/late.tsx';
-import { COLOR_NAMES, ink, PAPER, PICK } from './colors.ts';
+import { ink, PAPER, PICK } from './colors.ts';
 import type { Engine, Tool } from './engine.ts';
 import { toPng, toSvg } from './export.ts';
 import { addImages, InsertMenu } from './InsertMenu.tsx';
-import { labelBox, lineLabelBox } from './picture.ts';
+import { fsOf, labelBox, lineLabelBox } from './picture.ts';
 import { fontOf, LINE } from './text.ts';
+import { boxOf, middle } from './turn.ts';
 /** Only diagrams need the code editor, so pages open without it. */
 const CodePanel = late(() => import('./CodePanel.tsx').then((m) => m.CodePanel));
 
 const useEngine = (e: Engine) => useSyncExternalStore(e.subscribe, e.version);
-const TOOLS: [Tool, any, string, string][] = [['select', MousePointer2, 'Select', 'V'], ['hand', Hand, 'Pan', 'H'], ['rectangle', Square, 'Rectangle', 'R'], ['ellipse', Circle, 'Ellipse', 'O'], ['diamond', Diamond, 'Diamond', 'D'], ['arrow', ArrowUpRight, 'Arrow', 'A'], ['line', Slash, 'Line', 'L'], ['pen', Pencil, 'Pen', 'P'], ['text', Type, 'Text', 'T'], ['note', StickyNote, 'Sticky note', 'N'], ['figure', Frame, 'Figure', 'F'], ['eraser', Eraser, 'Eraser', 'E']];
+const TOOLS: [Tool, any, string, string][] = [['select', MousePointer2, 'Select', 'V'], ['hand', Hand, 'Pan', 'H'], ['rectangle', Square, 'Rectangle', 'R'], ['ellipse', Circle, 'Circle', 'C'], ['diamond', Diamond, 'Diamond', 'D'], ['arrow', ArrowUpRight, 'Arrow', 'A'], ['line', Slash, 'Line', 'L'], ['pen', Pencil, 'Pen', 'P'], ['text', Type, 'Text', 'T'], ['note', StickyNote, 'Sticky note', 'N'], ['figure', Frame, 'Figure', 'F'], ['eraser', Eraser, 'Eraser', 'E']];
+
+/** What the inside of a shape can look like. */
+const FILLS: [FillMode, string, string][] = [['none', 'No fill', ''], ['soft', 'Soft', 'M2 2h12v12H2Z'], ['solid', 'Solid', 'M2 2h12v12H2Z'], ['hatch', 'Hatched', 'M2 6L6 2M2 10L10 2M2 14L14 2M6 14L14 6M10 14L14 10'], ['cross', 'Cross-hatched', 'M2 8L8 2M2 14L14 2M8 14L14 8M8 2L14 8M2 2L14 14M2 8L8 14'], ['dots', 'Dotted', 'M5 5h.01M8 5h.01M11 5h.01M5 8h.01M8 8h.01M11 8h.01M5 11h.01M8 11h.01M11 11h.01']];
+const FILL_ICON = Object.fromEntries(FILLS.map(([f, , d]) => [f, ({ size = 15 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round" aria-hidden><rect x="2" y="2" width="12" height="12" rx="2" strokeWidth="1.3" />{d && <path d={d} strokeWidth={f === 'dots' ? 1.7 : 1} {...(f === 'soft' || f === 'solid' ? { fill: 'currentColor', stroke: 'none', opacity: f === 'soft' ? 0.3 : 1 } : {})} />}</svg>])) as Record<FillMode, (p: { size?: number }) => React.ReactElement>;
 
 export const CanvasPane = memo(function CanvasPane({ session, engine, codeId, setCodeId, readOnly }: { session: Session; engine: Engine; codeId: string | null; setCodeId(id: string | null): void; readOnly?: boolean }) {
   const root = useRef<HTMLDivElement>(null), [insert, setInsert] = useState(false), [menu, setMenu] = useState<{ x: number; y: number } | null>(null), [over, setOver] = useState(false);
   const { minimap, codeWidth } = usePrefs();
   useLayoutEffect(() => { engine.mount(root.current!); return () => engine.unmount(); }, [engine]);
+  // With nothing else holding the keyboard, as after a page opens, the shortcuts work without clicking the canvas first.
+  useEffect(() => {
+    if (readOnly) return;
+    const k = (e: KeyboardEvent) => { if (e.target !== document.body || e.defaultPrevented || ['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key) || !root.current?.offsetParent || document.querySelector('dialog[open], .menu, .present')) return; engine.focus(); engine.key(e); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [engine, readOnly]);
   useEffect(() => { engine.onInsert = () => setInsert(true); engine.onMenu = (x, y) => setMenu({ x, y }); engine.onCode = (id) => setCodeId(id); }, [engine]);
 
   useEffect(() => {
@@ -83,24 +96,16 @@ function ToolDock({ engine, openInsert, inserting }: { engine: Engine; openInser
   return (
     <div className="dock" role="toolbar" aria-label="Canvas tools">
       <Btn icon={Plus} title="Insert (/)" className="accent" on={inserting} run={openInsert} /><i />
-      {TOOLS.map(([t, I, n, k]) => <Btn key={t} icon={I} title={`${n} (${k})`} on={engine.tool === t} run={() => engine.setTool(t)} />)}
+      {TOOLS.map(([t, I, n, k]) => <Btn key={t} icon={I} title={`${n} (${k})`} on={engine.tool === t} run={() => { engine.setTool(t); engine.focus(); }} />)}
+      {engine.tool === 'text' && <><i /><Colors text title="Text colour" value={engine.style.tc} theme={engine.theme} pick={(c) => { engine.style.tc = c; engine.notify(); }} /><Menu label={<>{engine.style.fs}<ChevronDown size={12} /></>} title="Text size" items={TEXT_SIZES.map((n) => ({ label: String(n), on: engine.style.fs === n, run: () => { engine.style.fs = n; engine.notify(); } }))} /></>}
       {engine.tool === 'pen' && <><i /><Colors value={engine.style.pen} theme={engine.theme} pick={(c) => { engine.style.pen = c; engine.notify(); }} />{[2, 3, 6].map((w) => <Btn key={w} title={`${w === 2 ? 'Thin' : w === 3 ? 'Medium' : 'Thick'} pen`} on={engine.style.penSw === w} run={() => { engine.style.penSw = w; engine.notify(); }}><span className="dot" style={{ width: w * 2 + 2, height: w * 2 + 2 }} /></Btn>)}</>}
     </div>
   );
 }
 
-function Colors({ value, theme, pick, none }: { value?: string; theme: 'light' | 'dark'; pick(c: string): void; none?: boolean }) {
-  const [open, setOpen] = useState(false), ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => { if (!open) return; const f = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); }; window.addEventListener('pointerdown', f, true); return () => window.removeEventListener('pointerdown', f, true); }, [open]);
-  const c = ink(value, theme);
-  return (
-    <span className="colors" ref={ref}>
-      <Btn title="Colour" run={() => setOpen(!open)}><span className="chip" style={{ background: c.soft, borderColor: c.line }} /></Btn>
-      {open && <div className="pop swatches">{COLOR_NAMES.map((n) => { const x = ink(n, theme); return <button key={n} title={n} aria-label={n} aria-pressed={value === n || (!value && n === 'ink' && !!none)} style={{ background: x.soft, borderColor: x.line }} onClick={() => { pick(n); setOpen(false); }} />; })}
-        <label title="Any colour"><input type="color" value={/^#[0-9a-f]{6}$/i.test(value ?? '') ? value : ink(value, theme).line} onChange={(e) => pick(e.target.value)} /></label></div>}
-    </span>
-  );
-}
+const TEXT_SIZES = [12, 14, 16, 18, 20, 24, 32, 48, 64, 96];
+/** What the Turn button offers, besides the round handle above a selection. */
+const turns = (engine: Engine): Item[] => [{ label: 'Turn right', keys: '.', run: () => engine.rotate(15) }, { label: 'Turn left', keys: ',', run: () => engine.rotate(-15) }, { label: 'Quarter turn', run: () => engine.rotate(90) }, { label: 'Half turn', run: () => engine.rotate(180) }, ...(engine.selected().some((e) => e.rot) ? [{ label: 'Set straight', run: () => engine.rotate('upright') }] : [])];
 
 function PropBar({ engine, openCode }: { engine: Engine; openCode(id: string): void }) {
   useEngine(engine);
@@ -113,24 +118,27 @@ function PropBar({ engine, openCode }: { engine: Engine; openCode(id: string): v
   const texty = s.filter((e) => e.type === 'shape' || e.type === 'text' || e.type === 'note');
   const locked = s.every((e) => e.locked);
   const sh = shapes[0], ln = lines[0], tx = texty[0] as ShapeEl | undefined;
-  const fs = tx?.fs ?? (tx?.type as string === 'text' ? 20 : tx?.type as string === 'note' ? 18 : 16);
+  const sizable = s.filter(fsOf), fs = sizable.length ? fsOf(sizable[0]) : 0;
+  const sizes = fs > 0 && <Menu label={<>{Math.round(fs)}<ChevronDown size={12} /></>} title="Text size" items={[{ label: 'Larger', keys: 'Ctrl Shift >', run: () => engine.resizeText(1) }, { label: 'Smaller', keys: 'Ctrl Shift <', run: () => engine.resizeText(-1) }, { line: true }, ...TEXT_SIZES.map((n) => ({ label: String(n), on: fs === n, run: () => engine.setTextSize(n) }))]} />;
   if (locked) return <div className="propbar"><Btn icon={LockOpen} title="Unlock" run={() => engine.lock(false)}>Unlock</Btn></div>;
   return (
     <div className="propbar" role="toolbar" aria-label="Selected item">
       {one?.type === 'diagram' && <Btn icon={Code} title="Edit code (Enter)" className="wide accent" run={() => openCode(one.id)}>Edit code</Btn>}
       {one?.type === 'code' && <select className="mini" aria-label="Language" value={one.lang} onChange={(e) => set({ lang: e.target.value })}>{LANGS.map((l) => <option key={l}>{l}</option>)}</select>}
       {colored.length > 0 && <Colors value={(colored[0] as any).color} theme={t} pick={(c) => { set({ color: c }, (e) => colored.includes(e as any)); if (sh) engine.style.color = c; if (one?.type === 'note') engine.style.note = c; }} />}
-      {sh && <Menu label={<>{{ soft: 'Soft', solid: 'Solid', none: 'No fill' }[sh.fill]}<ChevronDown size={12} /></>} title="Fill" items={(['soft', 'solid', 'none'] as const).map((f) => ({ label: { soft: 'Soft', solid: 'Solid', none: 'No fill' }[f], on: sh.fill === f, run: () => { set({ fill: f }, (e) => e.type === 'shape'); engine.style.fill = f; } }))} />}
+      {sh && <Menu label={<>{FILLS.find(([f]) => f === sh.fill)?.[1] ?? 'Soft'}<ChevronDown size={12} /></>} title="Fill" items={FILLS.map(([f, label]) => ({ label, icon: FILL_ICON[f], on: sh.fill === f, run: () => { set({ fill: f }, (e) => e.type === 'shape'); engine.style.fill = f; } }))} />}
       {sh && <Menu label={<Square size={15} />} title="Shape" items={SHAPES.map((k) => ({ label: k[0].toUpperCase() + k.slice(1), on: sh.shape === k, run: () => set({ shape: k }, (e) => e.type === 'shape') }))} />}
       {(sh || ln || one?.type === 'draw') && <Menu label={<Minus size={16} />} title="Line style" items={[...([1, 1.5, 3, 5] as const).map((w) => ({ label: { 1: 'Hairline', 1.5: 'Normal', 3: 'Bold', 5: 'Heavy' }[w], on: (sh ?? ln ?? (one as any)).sw === w, run: () => { set({ sw: w }, (e) => e.type === 'shape' || e.type === 'line' || e.type === 'draw'); if (sh) engine.style.sw = w; } })), ...(sh || ln ? [{ line: true }, ...(['solid', 'dashed', 'dotted'] as const).map((d) => ({ label: d[0].toUpperCase() + d.slice(1), on: (sh ?? ln).dash === d, run: () => set({ dash: d }, (e) => e.type === 'shape' || e.type === 'line') }))] : [])]} />}
-      {ln && <><Menu label={<>{ln.route[0].toUpperCase() + ln.route.slice(1)}<ChevronDown size={12} /></>} title="Path" items={(['elbow', 'straight', 'arc'] as const).map((r) => ({ label: { elbow: 'Elbow', straight: 'Straight', arc: 'Arc' }[r], on: ln.route === r, run: () => { set({ route: r, bend: undefined }, (e) => e.type === 'line'); engine.style.route = r; } }))} />
+      {ln && <><Menu label={<>{ln.route[0].toUpperCase() + ln.route.slice(1)}<ChevronDown size={12} /></>} title="Path" items={(['elbow', 'straight', 'arc'] as const).map((r) => ({ label: { elbow: 'Elbow', straight: 'Straight', arc: 'Arc' }[r], on: ln.route === r, run: () => { set({ route: r, bend: undefined }, (e) => e.type === 'line'); if (ln.h1 !== 'none' || ln.h2 !== 'none') engine.style.route = r; } }))} />
         <Menu label={<ArrowUpRight size={16} />} title="Ends" items={[{ head: 'Start' }, ...heads(ln.h1, (h) => set({ h1: h }, (e) => e.type === 'line')), { head: 'End' }, ...heads(ln.h2, (h) => { set({ h2: h }, (e) => e.type === 'line'); })]} /></>}
-      {tx && <><i /><Menu label={<>{{ hand: 'Hand', sans: 'Sans', mono: 'Mono' }[tx.face ?? (tx.type as string === 'note' ? 'hand' : 'sans')]}<ChevronDown size={12} /></>} title="Typeface" items={(['sans', 'hand', 'mono'] as const).map((f) => ({ label: { hand: 'Hand', sans: 'Sans', mono: 'Mono' }[f], on: tx.face === f, run: () => { set({ face: f }, (e) => texty.includes(e as any)); engine.style.face = f; } }))} />
-        <Menu label={<>{Math.round(fs)}<ChevronDown size={12} /></>} title="Text size" items={[12, 14, 16, 18, 20, 24, 32, 44, 64, 96].map((n) => ({ label: String(n), on: fs === n, run: () => set({ fs: n }, (e) => texty.includes(e as any)) }))} />
+      {tx && <><i /><Colors text title="Text colour" value={tx.tc} theme={t} pick={(c) => { set({ tc: c === 'ink' ? undefined : c }, (e) => texty.includes(e as any)); if (tx.type as string === 'text') engine.style.tc = c; }} /><Menu label={<>{{ hand: 'Hand', sans: 'Sans', mono: 'Mono' }[tx.face ?? (tx.type as string === 'note' ? 'hand' : 'sans')]}<ChevronDown size={12} /></>} title="Typeface" items={(['sans', 'hand', 'mono'] as const).map((f) => ({ label: { hand: 'Hand', sans: 'Sans', mono: 'Mono' }[f], on: tx.face === f, run: () => { set({ face: f }, (e) => texty.includes(e as any)); engine.style.face = f; } }))} />
+        {sizes}
         <Btn icon={Bold} title="Bold" on={!!tx.bold} run={() => set({ bold: !tx.bold }, (e) => texty.includes(e as any))} />
         <Menu label={<AlignCenterVertical size={15} />} title="Text alignment" items={(['left', 'center', 'right'] as const).map((a) => ({ label: a[0].toUpperCase() + a.slice(1), on: tx.align === a, run: () => set({ align: a }, (e) => texty.includes(e as any)) }))} /></>}
+      {!tx && sizes}
       {s.length > 1 && <><i /><Menu label={<AlignStartVertical size={15} />} title="Line up" items={[{ label: 'Left', icon: AlignStartVertical, run: () => engine.align('left') }, { label: 'Centre', icon: AlignCenterVertical, run: () => engine.align('center') }, { label: 'Right', icon: AlignEndVertical, run: () => engine.align('right') }, { label: 'Top', icon: AlignStartHorizontal, run: () => engine.align('top') }, { label: 'Middle', icon: AlignCenterHorizontal, run: () => engine.align('middle') }, { label: 'Bottom', icon: AlignEndHorizontal, run: () => engine.align('bottom') }, { line: true }, { label: 'Space across', icon: AlignHorizontalSpaceAround, run: () => engine.align('across') }, { label: 'Space down', icon: AlignVerticalSpaceAround, run: () => engine.align('down') }]} /></>}
       <i />
+      {engine.canRotate() && <Menu label={<RotateCw size={15} />} title="Turn" items={() => turns(engine)} />}
       <Btn icon={Copy} title="Duplicate (Ctrl+D)" run={() => engine.duplicate()} />
       <Btn icon={Trash} title="Delete" run={() => engine.remove()} />
       <Menu label={<Ellipsis size={16} />} title="More" items={() => contextItems(engine, openCode)} />
@@ -192,7 +200,7 @@ function MiniMap({ engine }: { engine: Engine }) {
       map.current = { x: x0, y: y0, k };
       x.setTransform(k * d, 0, 0, k * d, -x0 * k * d + 5, -y0 * k * d + 4);
       const list = engine.scene.list, step = Math.max(1, Math.floor(list.length / 6000));
-      for (let i = 0; i < list.length; i += step) { const e = list[i]; const col = ink((e as any).color, engine.theme); x.fillStyle = e.type === 'figure' ? PAPER[engine.theme] : col.line; x.globalAlpha = e.type === 'line' ? 0.25 : 0.55; if (e.type === 'line') continue; x.fillRect(e.x, e.y, Math.max(e.w, 1 / k), Math.max(e.h, 1 / k)); }
+      for (let i = 0; i < list.length; i += step) { const e = list[i]; const col = ink((e as any).color, engine.theme); x.fillStyle = e.type === 'figure' ? PAPER[engine.theme] : col.line; x.globalAlpha = e.type === 'line' ? 0.25 : 0.55; if (e.type === 'line') continue; const b = boxOf(e); x.fillRect(b.x, b.y, Math.max(b.w, 1 / k), Math.max(b.h, 1 / k)); }
       x.globalAlpha = 1; x.strokeStyle = PICK[engine.theme]; x.lineWidth = 1.5 / k; x.strokeRect(v.x, v.y, vw, vh);
     };
     const later = () => { if (!t) t = window.setTimeout(draw, 120); };
@@ -214,19 +222,22 @@ function TextEditor({ engine }: { engine: Engine }) {
   const k = engine.view.k, prop = ed.what === 'name' ? 'name' : ed.what === 'label' ? 'label' : ed.what === 'code' ? 'code' : 'text';
   const value = String((el as any)[prop] ?? '');
   let x = el.x, y = el.y, w = el.w, fs = 16, face: any = 'sans', align: any = 'center', bold = false, color = '', pad = 0, h: number | undefined, mid = false;
-  if (el.type === 'text') { fs = el.fs ?? 20; face = el.face; align = el.align ?? 'left'; bold = !!el.bold; h = el.h; if (el.auto !== false) w = Math.max(el.w + fs, 40); if (el.auto !== false && align === 'center') x -= fs / 2; color = el.tc ? ink(el.tc, engine.theme).line : ''; }
-  else if (el.type === 'shape' || el.type === 'note') { const b = labelBox(el); fs = el.fs ?? (el.type === 'note' ? 18 : 16); face = el.face ?? (el.type === 'note' ? 'hand' : 'sans'); align = el.align ?? (el.type === 'note' ? 'left' : 'center'); bold = !!el.bold; w = b.w; x += (el.w - b.w) / 2; if (el.type === 'note') y += b.pad; else { y += b.cy; mid = true; } if (el.type === 'shape' && el.fill === 'solid') color = ink(el.color, engine.theme).onSolid; }
+  if ('tc' in el && el.tc) color = ink(el.tc, engine.theme).line;
+  if (el.type === 'text') { fs = fsOf(el); face = el.face; align = el.align ?? 'left'; bold = !!el.bold; h = el.h; if (el.auto !== false) w = Math.max(el.w + fs, 40); if (el.auto !== false && align === 'center') x -= fs / 2; }
+  else if (el.type === 'shape' || el.type === 'note') { const b = labelBox(el); fs = fsOf(el); face = el.face ?? (el.type === 'note' ? 'hand' : 'sans'); align = el.align ?? (el.type === 'note' ? 'left' : 'center'); bold = !!el.bold; w = b.w; x += (el.w - b.w) / 2; if (el.type === 'note') y += b.pad; else { y += b.cy; mid = true; } if (el.type === 'shape' && el.fill === 'solid' && !el.tc) color = ink(el.color, engine.theme).onSolid; }
   else if (el.type === 'line') { const b = lineLabelBox({ ...el, label: value || ' ' })!; fs = el.fs ?? 14; w = Math.max(b.w + 30, 90); x = b.x + b.w / 2 - w / 2; y = b.y; pad = 2; }
   else if (el.type === 'icon') { fs = 14; w = Math.max(el.w + 80, 140); x = el.x + el.w / 2 - w / 2; y = el.y + el.h - 19; }
   else if (el.type === 'figure') { fs = 13; bold = true; align = 'left'; w = Math.max(200, value.length * 9); y -= 22; }
   else if (el.type === 'code') { fs = 14; face = 'mono'; align = 'left'; pad = 16; h = el.h; w = Math.max(el.w, 320); }
   const [sx, sy] = engine.toScreen(x, y), rows = value.split('\n').length, code = ed.what === 'code';
-  const end = () => { const cur = engine.scene.get(ed.id) as any; if (cur?.type === 'text' && !cur.text.trim()) engine.scene.change(new Map([[ed.id, null]]), { merge: `edit${ed.id}` }); else if (cur?.type === 'figure' && !cur.name.trim()) engine.scene.change(new Map([[ed.id, { ...cur, name: 'Figure' }]]), { merge: `edit${ed.id}` }); if (engine.editing?.id === ed.id) engine.stopEditing(); };
+  const end = () => { if (engine.editing?.id === ed.id) engine.stopEditing(); };
+  // Turned about the middle of the item, like the drawing underneath.
+  const rot = el.type === 'figure' ? 0 : el.rot ?? 0, [cx, cy] = engine.toScreen(...middle(el)), spin = rot ? `rotate(${rot}deg) ` : '';
   return (
     <textarea ref={ref} className={`inline ${ed.what}`} data-scroll aria-label="Edit text" spellCheck={!code} value={value} rows={1} wrap={code || (el.type === 'text' && el.auto !== false) || ed.what !== 'text' ? 'off' : 'soft'}
-      style={{ left: sx, top: sy, width: w * k, height: h ? h * k + (code ? 8 : 4) : undefined, transform: mid ? 'translateY(-50%)' : undefined, font: fontOf(face, fs * k, bold), lineHeight: code ? `${21 * k}px` : LINE, textAlign: align, padding: pad * k, color: color || undefined, ...(h ? {} : { fieldSizing: 'content', minHeight: rows * fs * k * LINE + pad * 2 * k } as any), ...(ed.what === 'name' || ed.what === 'label' ? { height: rows * fs * k * LINE + pad * 2 * k + 2, minHeight: 0 } : {}) }}
+      style={{ left: sx, top: sy, width: w * k, height: h ? h * k + (code ? 8 : 4) : undefined, transform: spin + (mid ? 'translateY(-50%)' : '') || undefined, transformOrigin: `${cx - sx}px ${cy - sy}px`, font: fontOf(face, fs * k, bold), lineHeight: code ? `${21 * k}px` : LINE, textAlign: align, padding: pad * k, color: color || undefined, ...(h ? {} : { fieldSizing: 'content', minHeight: rows * fs * k * LINE + pad * 2 * k } as any), ...(ed.what === 'name' || ed.what === 'label' ? { height: rows * fs * k * LINE + pad * 2 * k + 2, minHeight: 0 } : {}) }}
       onChange={(e) => engine.scene.change(new Map([[ed.id, { ...engine.scene.get(ed.id)!, [prop]: ed.what === 'name' ? e.target.value.replace(/\n/g, ' ') : e.target.value } as El]]), { merge: `edit${ed.id}` })}
-      onBlur={end} onPointerDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey || (!e.shiftKey && ed.what !== 'text' && !code)))) { e.preventDefault(); end(); } else if (e.key === 'Tab' && code) { e.preventDefault(); document.execCommand('insertText', false, '  '); } }} />
+      onBlur={(e) => { if (!(e.relatedTarget as HTMLElement | null)?.closest('.propbar, .swatches, .menu')) end(); /* choosing a colour or size is part of writing */ }} onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => { e.stopPropagation(); if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === 'Period' || e.code === 'Comma')) { e.preventDefault(); engine.resizeText(e.code === 'Period' ? 1 : -1); } else if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey || (!e.shiftKey && ed.what !== 'text' && !code)))) { e.preventDefault(); end(); } else if (e.key === 'Tab' && code) { e.preventDefault(); document.execCommand('insertText', false, '  '); } }} />
   );
 }

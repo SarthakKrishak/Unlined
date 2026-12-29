@@ -46,6 +46,7 @@ export function App() {
   const search = useCallback(() => setOpen('palette'), []), settings = useCallback(() => setOpen('settings'), []), keys = useCallback(() => setOpen('keys'), []);
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key !== '?') return; // plain typing must cost nothing, and the search below reads the whole page
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), page = currentPage(), blocked = !!document.querySelector('dialog[open], .present');
       const hit = () => { e.preventDefault(); e.stopPropagation(); };
       if (blocked) { if (mod && k === 's') hit(); return; }

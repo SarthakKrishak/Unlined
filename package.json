@@ -12,14 +12,15 @@
     "serve": "node --disable-warning=ExperimentalWarning server/index.ts",
     "dev": "vite --mode web",
     "dev:local": "node scripts/dev.mjs",
-    "build:web": "vite build --mode web",
+    "build:web": "vite build --mode web && vite build --mode embed",
     "build": "vite build",
     "check": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "node tests/e2e.mjs",
     "bench": "node tests/bench.mjs",
     "icons": "node scripts/build-icons.mjs",
-    "images": "node scripts/build-images.mjs"
+    "images": "node scripts/build-images.mjs",
+    "pack:sdk": "node scripts/pack-sdk.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

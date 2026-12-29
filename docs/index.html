@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Add the Unlined whiteboard to your app</title>
+    <meta name="description" content="A live whiteboard for meetings and other apps. Changes travel over the connection your app already has, so there is no extra server, account or key." />
+    <meta name="theme-color" content="#000000" />
+    <meta property="og:title" content="Add the Unlined whiteboard to your app" />
+    <meta property="og:description" content="A live whiteboard for meetings and other apps, over the connection your app already has." />
+    <meta property="og:image" content="https://unlined.imaginum.in/og.png" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script src="/theme.js"></script>
+  </head>
+  <body>
+    <header class="bar"><a class="logo" href="/"><img src="/icon.svg" alt="" width="22" height="22" />Unlined</a><nav><a href="/">Open the app</a><a href="https://github.com/SarthakKrishak/Unlined">GitHub</a></nav></header>
+    <div class="cols">
+      <nav class="toc" aria-label="On this page">
+        <a href="#start">Quick start</a><a href="#install">Install</a><a href="#meeting">In a meeting</a><a href="#save">Save and load</a><a href="#roles">Who may draw</a><a href="#pictures">Pictures</a><a href="#react">React</a><a href="#options">Options</a><a href="#methods">Methods</a><a href="#channels">Channels</a><a href="#content">Content</a><a href="#frame">Without the SDK</a><a href="#know">Good to know</a><a href="#help">Troubleshooting</a>
+      </nav>
+      <main>
+        <h1>Add the whiteboard to your app</h1>
+        <p class="lead">Put the Unlined canvas inside a meeting, a classroom or any other web app. Everybody in the room draws on the same board and sees each other’s pointers. Changes travel over the connection your app already has, so there is no extra server, no account and no key.</p>
+
+        <section class="demo" aria-label="Demo">
+          <div class="demo-bar"><p>One board, two people. Draw on either side.</p><div><button id="wire" type="button" aria-pressed="true">Connected</button><button id="png" type="button">Save as PNG</button></div></div>
+          <div class="pair"><div id="one"></div><div id="two"></div></div>
+          <p class="note" id="demo-note">Both sides run in this tab and nothing is sent anywhere. Press “Connected” to cut the connection, change something on each side, then connect again.</p>
+        </section>
+
+        <h2 id="start">Quick start</h2>
+        <p>Give an element a height, and put a board in it:</p>
+        <pre data-lang="html">&lt;div id="whiteboard" style="height: 600px"&gt;&lt;/div&gt;
+
+&lt;script type="module"&gt;
+  import { createBoard } from 'https://unlined.imaginum.in/sdk/v1/unlined-sdk.js';
+
+  const board = await createBoard({ container: '#whiteboard' });
+&lt;/script&gt;</pre>
+        <p>That is a complete board for one person. To make it shared, tell it who is using it and give it a way to send text to the others:</p>
+        <pre data-lang="js">const board = await createBoard({
+  container: '#whiteboard',
+  user: { id: 'u42', name: 'Asha' },
+  channel: {
+    send(text) { /* pass this text to everybody else in the room */ },
+    subscribe(listener, again) { /* call listener(text) for each text that arrives */ },
+  },
+});</pre>
+        <p>The board does the rest: it brings in people who join late, shows pointers and unfinished strokes, puts together what was done during a lost connection, and splits large messages.</p>
+
+        <h2 id="install">Install</h2>
+        <h3>From the web address</h3>
+        <p>As in the example above. Nothing to install, and you always get the newest 1.x version. For pages without modules there is a plain script, which adds a global called <code>Unlined</code>:</p>
+        <pre data-lang="html">&lt;script src="https://unlined.imaginum.in/sdk/v1/unlined-sdk.global.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+  Unlined.createBoard({ container: '#whiteboard' }).then((board) =&gt; { /* … */ });
+&lt;/script&gt;</pre>
+        <h3>With npm, pnpm or yarn</h3>
+        <p>For apps with a build step, and for TypeScript, as the types are included:</p>
+        <pre data-lang="sh">npm install https://unlined.imaginum.in/sdk/unlined-sdk-1.0.0.tgz</pre>
+        <pre data-lang="js">import { createBoard } from 'unlined-sdk';</pre>
+        <p>npm 12 and newer refuse packages from a web address unless the project allows them. If you see that message, add this line to the <code>.npmrc</code> file of your project:</p>
+        <pre data-lang="ini">allow-remote=root</pre>
+        <p>The installed package is only the small part that runs on your page. The board itself is always loaded from Unlined, so it gets improvements without an update on your side.</p>
+
+        <h2 id="meeting">In a meeting</h2>
+        <p>A meeting app already has a connection between the people in a call. Pick the one you have. Only the <code>channel</code> differs.</p>
+        <div class="tabs" role="tablist" aria-label="Connection">
+          <button role="tab" type="button" aria-controls="t-io" aria-selected="true">Socket.IO</button><button role="tab" type="button" aria-controls="t-ws" aria-selected="false">WebSocket</button><button role="tab" type="button" aria-controls="t-rtc" aria-selected="false">WebRTC</button><button role="tab" type="button" aria-controls="t-lk" aria-selected="false">LiveKit</button><button role="tab" type="button" aria-controls="t-any" aria-selected="false">Something else</button>
+        </div>
+        <div id="t-io" role="tabpanel">
+          <pre data-lang="js">// In the browser. Join the room in your own "connect" handler, set up before the board.
+const channel = {
+  send: (text) =&gt; socket.emit('whiteboard', text),
+  subscribe(listener, again) {
+    socket.on('whiteboard', listener);
+    socket.on('connect', again);
+    return () =&gt; { socket.off('whiteboard', listener); socket.off('connect', again); };
+  },
+};
+const board = await createBoard({ container: '#whiteboard', user: me, channel });
+socket.on('user-left', (id) =&gt; board.personLeft(id));</pre>
+          <pre data-lang="js">// On the server.
+io.on('connection', (socket) =&gt; {
+  socket.on('join', (room) =&gt; { /* check that they may */ socket.join(room); socket.data.room = room; });
+  socket.on('whiteboard', (text) =&gt; { if (socket.data.room) socket.to(socket.data.room).emit('whiteboard', text); });
+});</pre>
+        </div>
+        <div id="t-ws" role="tabpanel" hidden>
+          <pre data-lang="js">// In the browser.
+import { createBoard, webSocketChannel } from 'unlined-sdk';
+
+const socket = new WebSocket('wss://meet.example.com/whiteboard/room-123');
+const board = await createBoard({ container: '#whiteboard', user: me, channel: webSocketChannel(socket) });
+
+// After a lost connection, open a new socket and hand it over:
+board.connect(webSocketChannel(newSocket));</pre>
+          <pre data-lang="js">// On the server: pass each message on to the others in the room. This uses the "ws" package.
+import { WebSocketServer } from 'ws';
+
+const rooms = new Map();
+new WebSocketServer({ port: 8080 }).on('connection', (socket, request) =&gt; {
+  const id = request.url; // check here that this person may enter this room
+  if (!rooms.has(id)) rooms.set(id, new Set());
+  const room = rooms.get(id).add(socket);
+  socket.on('message', (data) =&gt; {
+    for (const other of room) if (other !== socket &amp;&amp; other.readyState === 1) other.send(data.toString());
+  });
+  socket.on('close', () =&gt; room.delete(socket));
+});</pre>
+        </div>
+        <div id="t-rtc" role="tabpanel" hidden>
+          <p>For calls where every browser is connected to every other one:</p>
+          <pre data-lang="js">import { createBoard, dataChannels } from 'unlined-sdk';
+
+const channel = dataChannels();
+
+// For each other person, on the side that makes the offer, before making it:
+channel.add(peerConnection.createDataChannel('whiteboard'));
+
+// And on the side that answers:
+peerConnection.addEventListener('datachannel', (e) =&gt; {
+  if (e.channel.label === 'whiteboard') channel.add(e.channel);
+});
+
+const board = await createBoard({ container: '#whiteboard', user: me, channel });</pre>
+          <p>If the call runs over a media server instead, use that server’s way to send data to the room, as in the LiveKit example.</p>
+        </div>
+        <div id="t-lk" role="tabpanel" hidden>
+          <pre data-lang="js">import { RoomEvent } from 'livekit-client';
+import { createBoard } from 'unlined-sdk';
+
+const channel = {
+  send: (text) =&gt; room.localParticipant.publishData(new TextEncoder().encode(text), { reliable: true, topic: 'whiteboard' }),
+  subscribe(listener, again) {
+    const data = (bytes, participant, kind, topic) =&gt; { if (topic === 'whiteboard') listener(new TextDecoder().decode(bytes)); };
+    room.on(RoomEvent.DataReceived, data);
+    room.on(RoomEvent.Reconnected, again);
+    return () =&gt; { room.off(RoomEvent.DataReceived, data); room.off(RoomEvent.Reconnected, again); };
+  },
+};
+const { identity: id, name } = room.localParticipant;
+const board = await createBoard({ container: '#whiteboard', user: { id, name }, channel });
+room.on(RoomEvent.ParticipantDisconnected, (p) =&gt; board.personLeft(p.identity));</pre>
+          <p>Messages stay below LiveKit’s limit of 15 KiB. Written from LiveKit’s documentation and not yet run against a LiveKit server.</p>
+        </div>
+        <div id="t-any" role="tabpanel" hidden>
+          <p>Anything that can carry text to the other people works, such as Ably, Pusher, Firebase or Supabase Realtime. Three rules:</p>
+          <ul>
+            <li>Every message has to reach everybody else in the room. It does no harm if it also comes back to the sender, arrives twice, or arrives late.</li>
+            <li>Leave the text as it is. If the service has a limit below 14,000 bytes, set <code>maxMessage</code>.</li>
+            <li>Call <code>again()</code> when a lost connection is back.</li>
+          </ul>
+        </div>
+        <h3>Everybody looks at what the presenter shows</h3>
+        <p>Send the presenter’s id to the room in your own way, then on each side:</p>
+        <pre data-lang="js">board.follow(presenterId);  // the view moves along until they move it by hand
+board.follow(null);         // stop</pre>
+        <p>People can also do this themselves, by choosing somebody’s initials on the board.</p>
+
+        <h2 id="save">Save and load</h2>
+        <p>Unlined stores nothing. The content is plain JSON that you keep with the meeting, in your own database:</p>
+        <pre data-lang="js">const saved = await fetch('/api/boards/room-123').then((r) =&gt; (r.ok ? r.json() : null));
+
+const board = await createBoard({
+  container: '#whiteboard',
+  content: saved,
+  save: async (content) =&gt; {
+    const r = await fetch('/api/boards/room-123', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(content) });
+    if (!r.ok) throw new Error('not saved'); // it is tried again
+  },
+  user: me, channel,
+});</pre>
+        <p><code>save</code> runs about a second after this person changed something, and at least every five seconds while they keep drawing. Each person saves their own changes, so two saves can cross. Let the server put them together instead of overwriting:</p>
+        <pre data-lang="js">import { mergeContent } from 'unlined-sdk'; // also runs in Node.js
+
+// Inside a transaction, or with the row locked:
+const next = mergeContent(row.content, request.body);</pre>
+        <p>If only the host should save, give <code>save</code> to the host alone, together with <code>saveOthers: true</code>.</p>
+
+        <h2 id="roles">Who may draw</h2>
+        <pre data-lang="js">await board.setReadOnly(true); // or readOnly: true when creating it</pre>
+        <p>People who may only watch can still move around, follow others and be seen. This setting is for the screen. Somebody with technical skill can get around anything that runs in their own browser, so if it matters, let your server refuse their changes too:</p>
+        <pre data-lang="js">import { isChange } from 'unlined-sdk';
+
+socket.on('whiteboard', (text) =&gt; {
+  if (!socket.data.mayDraw &amp;&amp; isChange(text)) return;
+  socket.to(socket.data.room).emit('whiteboard', text);
+});</pre>
+        <p>Likewise, your server decides who gets into a room. Whoever receives the messages sees the board.</p>
+
+        <h2 id="pictures">Pictures</h2>
+        <p>People can paste and drop pictures. By default these are made smaller (1600 pixels at most) and kept inside the content. To keep them in your own storage, return an address:</p>
+        <pre data-lang="js">uploadImage: async (file) =&gt; {
+  const r = await fetch('/api/images', { method: 'POST', body: file });
+  return (await r.json()).url; // has to start with https://
+},</pre>
+        <p>For such pictures to appear in exports, the storage has to answer with the header <code>Access-Control-Allow-Origin: *</code>.</p>
+
+        <h2 id="react">React</h2>
+        <pre data-lang="jsx">import { useEffect, useRef } from 'react';
+import { createBoard } from 'unlined-sdk';
+
+export function Whiteboard({ user, channel, content, save, readOnly = false }) {
+  const box = useRef(null), board = useRef(null), locked = useRef(readOnly);
+
+  useEffect(() =&gt; {
+    let gone = false;
+    createBoard({ container: box.current, user, channel, content, save, readOnly: locked.current }).then((b) =&gt; {
+      if (gone) return b.destroy();
+      board.current = b;
+      b.setReadOnly(locked.current);
+    }, console.error);
+    return () =&gt; { gone = true; board.current?.destroy(); board.current = null; };
+  }, [channel]);
+
+  useEffect(() =&gt; { locked.current = readOnly; board.current?.setReadOnly(readOnly); }, [readOnly]);
+
+  return &lt;div ref={box} style={{ height: '100%' }} /&gt;;
+}</pre>
+        <p>Create the <code>channel</code> once per room, for example with <code>useMemo</code>, as a new one starts a new board.</p>
+
+        <h2 id="options">Options</h2>
+        <p><code>createBoard(options)</code> resolves once the board can be used.</p>
+        <table><thead><tr><th>Option</th><th>What it does</th></tr></thead><tbody>
+          <tr><td><code>container</code></td><td>The element to fill, or a selector for it. Required.</td></tr>
+          <tr><td><code>user</code></td><td><code>{ id, name, color }</code>. The id is your own; a colour is picked if you give none.</td></tr>
+          <tr><td><code>channel</code></td><td>The connection to the others. See <a href="#channels">Channels</a>.</td></tr>
+          <tr><td><code>content</code></td><td>Content saved earlier, as an object or as JSON text.</td></tr>
+          <tr><td><code>save(content)</code></td><td>Stores the content. Tried again if it fails.</td></tr>
+          <tr><td><code>saveOthers</code></td><td>Also call <code>save</code> for changes by others. Default <code>false</code>.</td></tr>
+          <tr><td><code>readOnly</code></td><td>Look around, but change nothing. Default <code>false</code>.</td></tr>
+          <tr><td><code>theme</code></td><td><code>'dark'</code> (default), <code>'light'</code> or <code>'system'</code>.</td></tr>
+          <tr><td><code>look</code></td><td><code>'black'</code> (default), <code>'midnight'</code>, <code>'violet'</code>, <code>'rose'</code>, <code>'sand'</code> or <code>'green'</code>.</td></tr>
+          <tr><td><code>uploadImage(file)</code></td><td>Stores a picture and returns its https address.</td></tr>
+          <tr><td><code>onChange({ by, ids })</code></td><td>Something changed, by <code>'me'</code> or <code>'others'</code>.</td></tr>
+          <tr><td><code>onPeople(people)</code></td><td>Somebody came or went. Each has <code>id</code>, <code>name</code>, <code>color</code> and <code>me</code>.</td></tr>
+          <tr><td><code>onFollow(id)</code></td><td>Following began, or ended with <code>null</code>.</td></tr>
+          <tr><td><code>onError(error)</code></td><td>A save or a picture failed.</td></tr>
+          <tr><td><code>maxMessage</code></td><td>The longest message the channel can carry, in bytes. Default 14000.</td></tr>
+          <tr><td><code>title</code></td><td>The name of the board for screen readers. Default “Whiteboard”.</td></tr>
+          <tr><td><code>timeout</code></td><td>How long to wait for the board to load, in milliseconds. Default 30000.</td></tr>
+          <tr><td><code>server</code></td><td>Where the board is loaded from, if you host Unlined yourself.</td></tr>
+        </tbody></table>
+
+        <h2 id="methods">Methods</h2>
+        <p>All of these return a promise, except where noted.</p>
+        <table><thead><tr><th>Method</th><th>What it does</th></tr></thead><tbody>
+          <tr><td><code>getContent()</code></td><td>What is on the board now. Returns it at once, without a promise.</td></tr>
+          <tr><td><code>setContent(content)</code></td><td>Replaces what is on the board, for everybody.</td></tr>
+          <tr><td><code>addContent(content)</code></td><td>Adds saved content, keeping the newest of every item.</td></tr>
+          <tr><td><code>clear()</code></td><td>Empties the board, for everybody.</td></tr>
+          <tr><td><code>exportImage({ type, scale, background, theme })</code></td><td>A picture as a <code>Blob</code>. <code>type</code> is <code>'png'</code> (default) or <code>'svg'</code>. Fails if the board is empty.</td></tr>
+          <tr><td><code>exportFile(name)</code></td><td>A <code>.unlined</code> file as a <code>Blob</code>, which can be imported at unlined.imaginum.in.</td></tr>
+          <tr><td><code>setReadOnly(true)</code></td><td>Switches between watching and drawing.</td></tr>
+          <tr><td><code>setTheme(theme, look)</code></td><td>Changes the colours.</td></tr>
+          <tr><td><code>setUser(user)</code></td><td>Changes the name or colour.</td></tr>
+          <tr><td><code>people()</code></td><td>Everybody on the board, you included. No promise.</td></tr>
+          <tr><td><code>personLeft(id)</code></td><td>Removes somebody’s pointer at once. Otherwise it goes after about 20 seconds.</td></tr>
+          <tr><td><code>follow(id)</code></td><td>Shows what this person looks at. <code>null</code> stops it.</td></tr>
+          <tr><td><code>connect(channel)</code></td><td>Uses another connection from now on, or none with <code>null</code>. No promise.</td></tr>
+          <tr><td><code>sync()</code></td><td>Compares with the others now. No promise.</td></tr>
+          <tr><td><code>undo()</code>, <code>redo()</code></td><td>For this person’s own changes.</td></tr>
+          <tr><td><code>zoomToFit()</code></td><td>Shows everything.</td></tr>
+          <tr><td><code>focus()</code></td><td>Lets the keyboard act on the board.</td></tr>
+          <tr><td><code>save()</code></td><td>Calls your <code>save</code> right away.</td></tr>
+          <tr><td><code>on(event, listener)</code></td><td><code>'change'</code>, <code>'people'</code>, <code>'follow'</code> or <code>'error'</code>. Returns a function that removes the listener.</td></tr>
+          <tr><td><code>destroy()</code></td><td>Says goodbye, saves what is left, and removes the board.</td></tr>
+        </tbody></table>
+
+        <h2 id="channels">Channels</h2>
+        <p>A channel is an object with two functions:</p>
+        <pre data-lang="ts">interface Channel {
+  send(text: string, info: { kind: string }): void;
+  subscribe(listener: (text: string) =&gt; void, again: () =&gt; void): (() =&gt; void) | void;
+}</pre>
+        <p><code>kind</code> is <code>'change'</code> or <code>'state'</code> for content, and <code>'presence'</code>, <code>'hello'</code> or <code>'bye'</code> for the rest. Ready-made ones: <code>webSocketChannel(socket)</code>, <code>dataChannels()</code> for WebRTC, and <code>broadcastChannel(name)</code> for two tabs of the same browser, which is handy while developing.</p>
+
+        <h2 id="content">Content</h2>
+        <pre data-lang="json">{
+  "format": "unlined-board/1",
+  "elements": [
+    { "id": "a1", "type": "shape", "shape": "rectangle", "x": 0, "y": 0, "w": 160, "h": 90, "z": 1,
+      "color": "blue", "fill": "soft", "sw": 1.5, "dash": "solid", "text": "Hello", "rot": 15 },
+    { "id": "d1", "type": "diagram", "kind": "flow", "x": 260, "y": 0, "w": 10, "h": 10, "z": 2,
+      "code": "Idea &gt; Sketch &gt; Build" }
+  ],
+  "versions": {},
+  "deleted": {}
+}</pre>
+        <p>You can write this yourself and pass it to <code>setContent</code>, for example to start every retrospective with the same columns. <code>versions</code> and <code>deleted</code> may be left out then. Keep them in what you save, as they are what lets copies be put together. All element fields are listed in <a href="https://github.com/SarthakKrishak/Unlined/blob/main/shared/types.ts">shared/types.ts</a>.</p>
+
+        <h2 id="frame">Without the SDK</h2>
+        <p>For a board that needs no saving or sharing, a frame is enough:</p>
+        <pre data-lang="html">&lt;iframe src="https://unlined.imaginum.in/embed/#theme=light&amp;look=sand" title="Whiteboard"
+  allow="clipboard-read; clipboard-write" style="width: 100%; height: 600px; border: 0"&gt;&lt;/iframe&gt;</pre>
+        <p>Its content is gone when the page is closed.</p>
+
+        <h2 id="know">Good to know</h2>
+        <ul>
+          <li><strong>The same item, at the same moment.</strong> If two people change one item at once, everybody ends up with the version changed last. That includes two people typing in the same text. Different items never affect each other.</li>
+          <li><strong>Your pages stay apart.</strong> The board cannot see the Unlined pages of the person using it, and stores nothing in their browser.</li>
+          <li><strong>Privacy.</strong> The board is loaded from unlined.imaginum.in, which sees that a browser asked for it, like any website. What is drawn is not sent there.</li>
+          <li><strong>Size.</strong> Works from about 340 pixels wide.</li>
+          <li><strong>The keyboard.</strong> While somebody works on the board, key presses go to the board and not to your page. Shortcuts such as one to mute work again after a click outside of it.</li>
+          <li><strong>Browsers.</strong> Tested in Chrome. Safari and Firefox have not been tested yet.</li>
+        </ul>
+
+        <h2 id="help">Troubleshooting</h2>
+        <dl>
+          <dt>“The whiteboard did not load”</dt><dd>If your site sends a Content-Security-Policy, it has to allow <code>frame-src https://unlined.imaginum.in</code>, and also <code>script-src https://unlined.imaginum.in</code> if you load the SDK from there.</dd>
+          <dt>The board is there but has no height</dt><dd>It fills its container. Give the container a height.</dd>
+          <dt>People do not see each other</dt><dd>Log the text in <code>send</code> and in <code>listener</code>. What one side sends has to arrive on the other, unchanged and as text.</dd>
+          <dt>Changes appear only after a while</dt><dd>Messages are being lost, and the boards notice when they compare, every few seconds. Check for a size limit on the way, and call <code>again()</code> after a reconnect.</dd>
+          <dt>Pictures are missing in an export</dt><dd>Their server has to allow it. See <a href="#pictures">Pictures</a>.</dd>
+          <dt>The board turns up empty after moving it in the page</dt><dd>Browsers load a frame again when its place in the page changes. The board gets its content back by itself, but its undo steps start anew.</dd>
+        </dl>
+      </main>
+    </div>
+    <script type="module" src="/src/docs/main.ts"></script>
+  </body>
+</html>

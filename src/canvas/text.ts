@@ -6,6 +6,9 @@ export const FAMILY: Record<Face, string> = {
   mono: `"JetBrains Mono Variable", Consolas, monospace`,
 };
 export const LINE = 1.32;
+const SIZES = [8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80, 96, 128, 160, 200];
+/** One step larger or smaller, for the keyboard. */
+export const nextSize = (fs: number, dir: 1 | -1) => (dir > 0 ? SIZES.find((s) => s > fs) : SIZES.findLast((s) => s < fs)) ?? fs;
 export const fontOf = (face: Face = 'sans', size = 16, bold = false) => `${bold ? 650 : 450} ${size}px ${FAMILY[face]}`;
 
 type Meter = { font: string; measureText(s: string): { width: number } };

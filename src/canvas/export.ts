@@ -11,9 +11,19 @@ import { opsToSvg, type Op } from './ops.ts';
 import { pictureOf } from './picture.ts';
 import { outer } from './scene.ts';
 import { grow, union, type Box } from './shapes.ts';
+import { boxOf } from './turn.ts';
 
 export interface ExportOpts { theme: Theme; background: boolean; pad?: number }
-const dataUrl = async (url: string) => { const b = await (await fetch(url)).blob(); return new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.readAsDataURL(b); }); };
+/** Pictures from other sites cannot be fetched, but can be drawn if that site allows it (CORS). */
+const foreign = (url: string) => new Promise<string>((ok, no) => {
+  const i = new Image();
+  i.crossOrigin = 'anonymous'; i.onerror = () => no(new Error('That site does not share the picture'));
+  i.onload = () => { try { const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d')!.drawImage(i, 0, 0); ok(c.toDataURL()); } catch (e) { no(e); } };
+  i.src = url;
+});
+const dataUrl = async (url: string) => {
+  if (/^https?:/.test(url) && new URL(url).origin !== location.origin) return foreign(url);
+  const b = await (await fetch(url)).blob(); return new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.readAsDataURL(b); }); };
 const FONTS: [string, string, string][] = [['Patrick Hand', handUrl, '400'], ['Instrument Sans Variable', sansUrl, '400 700'], ['JetBrains Mono Variable', monoUrl, '100 800']];
 
 export async function toSvg(list: El[], o: ExportOpts, frame?: Box): Promise<{ svg: string; w: number; h: number }> {
@@ -28,11 +38,11 @@ export async function toSvg(list: El[], o: ExportOpts, frame?: Box): Promise<{ s
   const hrefs = new Map<string, string>();
   await Promise.all([...images].map(async (s) => { hrefs.set(s, await addressOf(s).then(dataUrl).catch(() => s)); }));
   let b: Box | null = frame ?? null;
-  if (!frame) for (const e of list) b = union(b, e.type === 'line' || e.type === 'figure' ? outer(e) : grow(e, 5));
+  if (!frame) for (const e of list) b = union(b, e.type === 'line' || e.type === 'figure' ? outer(e) : grow(boxOf(e), 5));
   const area = grow(b!, o.pad ?? 16), w = Math.ceil(area.w), h = Math.ceil(area.h);
   const css = (await Promise.all(FONTS.filter(([n]) => faces.includes(n)).map(async ([n, u, wt]) => `@font-face{font-family:"${n}";src:url(${await dataUrl(u)}) format("woff2");font-weight:${wt}}`))).join('');
   let body = '';
-  for (const [e, ops] of pics) { const k = e.type === 'diagram' ? (e.k ?? 1) : 1; body += `<g transform="translate(${+(e.x - area.x).toFixed(2)} ${+(e.y - area.y).toFixed(2)})${k !== 1 ? ` scale(${k})` : ''}"${e.opacity !== undefined ? ` opacity="${e.opacity}"` : ''}>${opsToSvg(ops, hrefs)}</g>`; }
+  for (const [e, ops] of pics) { const k = e.type === 'diagram' ? (e.k ?? 1) : 1; body += `<g transform="translate(${+(e.x - area.x).toFixed(2)} ${+(e.y - area.y).toFixed(2)})${k !== 1 ? ` scale(${k})` : ''}${e.rot ? ` rotate(${e.rot} ${e.w / 2} ${e.h / 2})` : ''}"${e.opacity !== undefined ? ` opacity="${e.opacity}"` : ''}>${opsToSvg(ops, hrefs)}</g>`; }
   return { w, h, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${css ? `<style>${css}</style>` : ''}${o.background ? `<rect width="100%" height="100%" fill="${PAPER[o.theme]}"/>` : ''}${body}</svg>` };
 }
 export async function toPng(list: El[], o: ExportOpts & { scale: number }, frame?: Box): Promise<Blob> {

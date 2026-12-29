@@ -1,0 +1,13 @@
+{
+  "name": "unlined-sdk",
+  "version": "1.0.0",
+  "description": "A live whiteboard for your own app, over the connection it already has.",
+  "homepage": "https://unlined.imaginum.in/docs/",
+  "repository": { "type": "git", "url": "https://github.com/SarthakKrishak/Unlined.git", "directory": "sdk" },
+  "type": "module",
+  "main": "./unlined-sdk.js",
+  "types": "./unlined-sdk.d.ts",
+  "exports": { ".": { "types": "./unlined-sdk.d.ts", "default": "./unlined-sdk.js" } },
+  "files": ["unlined-sdk.js", "unlined-sdk.d.ts"],
+  "sideEffects": false
+}

@@ -39,7 +39,7 @@ export async function startApp() {
 }
 /** The website. There is no server to ask, so questions about pages go through a tab of their own. */
 export async function startSite() {
-  const dir = path.join(root, 'dist-web');
+  const dir = path.resolve(process.env.SITE ?? path.join(root, 'dist-web')); // another build, to compare with
   if (!existsSync(path.join(dir, 'index.html'))) throw new Error('Run npm run build:web first');
   const port = await freePort(), url = `http://localhost:${port}`;
   const front = {};
@@ -55,19 +55,23 @@ export async function startSite() {
   return app;
 }
 export const textOf = (b) => (b.text ?? '') + (b.content ?? []).map(textOf).join('') ;
+/** ONLY=words runs just the checks with those words in their name. It suits checks that do not build on earlier ones.
+ *  SLOW=6 runs the pages as on a computer that is six times slower. */
+const SLOW = Number(process.env.SLOW) || 1;
 export async function suite(name, run, o = {}) {
   const app = await (o.web ? startSite() : startApp()), browser = await openBrowser(), ctx = await browser.newContext({ viewport: { width: 1400, height: 880 }, permissions: ['clipboard-read', 'clipboard-write'] });
   let pass = 0; const fails = [], problems = [];
   const open = async (hash = '') => {
     const p = await ctx.newPage();
-    p.setDefaultTimeout(6000);
+    p.setDefaultTimeout(6000 * SLOW);
+    if (SLOW > 1) await (await ctx.newCDPSession(p)).send('Emulation.setCPUThrottlingRate', { rate: SLOW });
     p.on('pageerror', (e) => problems.push(`page error: ${e.stack?.slice(0, 500)}`));
     p.on('console', (m) => { if (m.type() === 'error' && !(o.allowNetwork && /Failed to load resource|ERR_|EventSource/.test(m.text()))) problems.push(`console: ${m.text().slice(0, 300)}`); });
     await p.goto(`${app.url}/${hash}`);
     await p.waitForSelector('.app');
     return p;
   };
-  const check = async (what, fn) => { try { await fn(); pass++; console.log(`  ok    ${what}`); } catch (e) { fails.push(what); console.log(`  FAIL  ${what}\n        ${String(e.message ?? e).split('\n').slice(0, 6).join('\n        ')}`); if (process.env.SHOTS) for (const [i, p] of ctx.pages().entries()) await p.screenshot({ path: path.join(process.env.SHOTS, `fail-${name}-${fails.length}-${i}.png`) }).catch(() => {}); } };
+  const check = async (what, fn) => { if (process.env.ONLY && !new RegExp(process.env.ONLY).test(what)) return; try { await fn(); pass++; console.log(`  ok    ${what}`); } catch (e) { fails.push(what); console.log(`  FAIL  ${what}\n        ${String(e.message ?? e).split('\n').slice(0, 6).join('\n        ')}`); if (process.env.SHOTS) for (const [i, p] of ctx.pages().entries()) await p.screenshot({ path: path.join(process.env.SHOTS, `fail-${name}-${fails.length}-${i}.png`) }).catch(() => {}); } };
   if (o.web) { name += ' (website)'; await app.use(ctx); }
   try { console.log(name); await run({ app, browser, ctx, open, check }); } catch (e) { fails.push('suite stopped early'); console.log(e); }
   if (problems.length) { fails.push('errors in the browser'); console.log([...new Set(problems)].slice(0, 6).join('\n')); }
@@ -77,5 +81,13 @@ export async function suite(name, run, o = {}) {
 }
 export const saved = async (p) => { await p.waitForFunction(() => { const s = window.unlined.page()?.session; return s && s.state === 'saved' && !s.pending(); }); };
 export const idOf = (p) => p.evaluate(() => window.unlined.page().session.id);
-export function eq(a, b, note = '') { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error(`${note} expected ${y?.slice(0, 300)} but got ${x?.slice(0, 300)}`); }
+/** Long values are shown from shortly before the first difference. */
+export function eq(a, b, note = '') {
+  const x = JSON.stringify(a), y = JSON.stringify(b);
+  if (x === y) return;
+  let i = 0;
+  while (x && y && x[i] === y[i]) i++;
+  const cut = (s) => (s && s.length > 300 ? `${i > 60 ? '…' : ''}${s.slice(Math.max(0, i - 60), i + 240)}` : s);
+  throw new Error(`${note} expected ${cut(y)} but got ${cut(x)}`);
+}
 export function ok(v, note) { if (!v) throw new Error(note ?? 'was not true'); }

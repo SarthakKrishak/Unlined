@@ -27,7 +27,7 @@ export default (web) => suite('Canvas', async ({ app, open, check }) => {
     const n = (await els()).length; await p.mouse.click(...at(180, 130)); await p.keyboard.press('Control+c'); await p.mouse.move(...at(300, 480)); await p.keyboard.press('Control+v'); await p.keyboard.press('Control+d'); eq((await els()).length, n + 2);
     await p.keyboard.press('Control+a'); await p.keyboard.press('Control+g'); const l = await els(); eq(new Set(l.map((e) => e.group)).size, 1); await p.keyboard.press('Control+z'); await p.keyboard.press('Escape');
   });
-  await check('style from the bar', async () => { await p.mouse.click(...at(180, 130)); await p.getByRole('button', { name: 'Colour' }).click(); await p.getByRole('button', { name: 'violet' }).click(); eq((await els()).find((e) => e.text === 'Order placed').color, 'violet'); });
+  await check('style from the bar', async () => { await p.mouse.click(...at(180, 130)); await p.getByRole('button', { name: 'Colour', exact: true }).click(); await p.getByRole('button', { name: 'violet' }).click(); eq((await els()).find((e) => e.text === 'Order placed').color, 'violet'); });
   await check('a diagram from code, edited, with a mistake shown', async () => {
     await focus(); await p.keyboard.press('/'); await p.keyboard.type('flow'); await p.keyboard.press('Enter'); await p.waitForSelector('.cm-content'); await p.locator('.cm-content').click(); await p.keyboard.press('Control+a'); await p.keyboard.type('Start > Middle: go\nMiddle > End');
     await p.waitForFunction(() => { const e = [...window.unlined.page().engine.scene.els.values()].find((x) => x.type === 'diagram'); return e?.code.includes('Middle > End'); });

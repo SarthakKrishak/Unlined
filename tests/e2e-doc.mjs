@@ -44,6 +44,18 @@ export default (web) => suite('Document', async ({ app, open, check }) => {
     ok(JSON.stringify((await data()).doc).includes('LASTWORD')); await p.evaluate((i) => { location.hash = `#/p/${i}`; }, id); await p.waitForSelector('.ProseMirror'); ok((await p.locator('.ProseMirror').textContent()).includes('LASTWORD'));
   });
   await check('a reload shows exactly the same document', async () => { await saved(p); const a = await p.evaluate(() => JSON.stringify(window.unlined.page().session.blocks())); await p.reload(); await p.waitForSelector('.ProseMirror'); eq(await p.evaluate(() => JSON.stringify(window.unlined.page().session.blocks())), a); });
+  await check('colour and size of selected words, from the bar and the keyboard', async () => {
+    const first = p.locator('.ProseMirror > p').first(), words = () => p.evaluate(() => [...document.querySelectorAll('.ProseMirror [data-c], .ProseMirror [data-fs]')].map((s) => [s.textContent, s.dataset.c ?? null, s.dataset.fs ?? null])), bar = p.locator('.docbar');
+    await first.click(); await sleep(260); /* for 200 ms after it gets the keyboard, ProseMirror undoes a jump to the very start, which some browsers do by themselves */ await p.keyboard.press('Home'); await p.keyboard.type('Tinted '); await p.keyboard.press('Home'); for (let i = 0; i < 6; i++) await p.keyboard.press('Shift+ArrowRight');
+    await bar.getByRole('button', { name: 'Text colour' }).click(); await p.locator('.swatches').getByRole('button', { name: 'green', exact: true }).click(); eq(await words(), [['Tinted', 'green', null]]); eq(await p.evaluate(() => getComputedStyle(document.querySelector('[data-c=green]')).color), 'rgb(121, 198, 138)');
+    await p.keyboard.press('Control+Shift+Period'); await p.keyboard.press('Control+Shift+Period'); await p.keyboard.press('Control+Shift+Comma'); const [[, c, up]] = await words(); eq(c, 'green'); ok(Number(up) >= 18, `larger: ${up}`); eq(await p.evaluate(() => getComputedStyle(document.querySelector('[data-fs]')).fontSize), `${up}px`);
+    await p.keyboard.press('Control+Shift+Comma'); await saved(p); const d = await data(); ok(JSON.stringify(d.doc).includes('"textStyle"'), 'kept in the page');
+    await bar.getByRole('button', { name: 'Text size' }).click(); await p.getByRole('menuitem', { name: '24', exact: true }).click(); eq(await words(), [['Tinted', 'green', '24']]); await saved(p);
+  });
+  await check('what is typed next takes the chosen colour, and white takes it away', async () => {
+    await p.locator('.ProseMirror > p').last().click(); await p.keyboard.press('End'); await p.locator('.docbar').getByRole('button', { name: 'Text colour' }).click(); await p.locator('.swatches').getByRole('button', { name: 'red', exact: true }).click(); await p.keyboard.type(' crimson'); eq(await p.locator('.ProseMirror [data-c=red]').textContent(), ' crimson');
+    for (let i = 0; i < 8; i++) await p.keyboard.press('Shift+ArrowLeft'); await p.waitForSelector('.bubble'); await p.locator('.bubble').getByRole('button', { name: 'Text colour' }).click(); await p.locator('.swatches').getByRole('button', { name: 'white', exact: true }).click(); eq(await p.locator('.ProseMirror [data-c=red]').count(), 0); ok((await p.locator('.ProseMirror').textContent()).includes(' crimson')); await saved(p);
+  });
   await check('outline lists headings and jumps', async () => { await p.getByRole('button', { name: 'Outline' }).click(); eq(await p.locator('.outline button').allTextContents(), ['Overview', 'Pasted']); await p.locator('.outline button').last().click(); });
   await check('export to Markdown and back keeps the content', async () => {
     await p.keyboard.press('Control+Shift+E'); await p.getByText('Document', { exact: true }).last().click(); await p.getByText('Markdown', { exact: true }).click();
@@ -53,6 +65,6 @@ export default (web) => suite('Document', async ({ app, open, check }) => {
     await p.evaluate(() => { location.hash = '#/'; }); await p.waitForSelector('.home');
     await p.locator('.home input[type=file]').setInputFiles({ name: 'Round trip.md', mimeType: 'text/markdown', buffer: Buffer.from(md) });
     await p.getByRole('link', { name: 'Round trip' }).waitFor(); const row = (await app.api('GET', '/library')).pages.find((x) => x.title === 'Round trip'), back = await app.api('GET', `/pages/${row.id}`);
-    const all = back.doc.map(textOf).join(' '); for (const s of ['Overview', 'select 1', 'do it', 'LASTWORD', 'quote']) ok(all.includes(s), `lost ${s}`); ok(back.doc.filter((b) => b.type === 'table').length === 2, 'tables');
+    const all = back.doc.map(textOf).join(' '); for (const s of ['Overview', 'select 1', 'do it', 'LASTWORD', 'quote', 'Tinted', 'crimson']) ok(all.includes(s), `lost ${s}`); ok(back.doc.filter((b) => b.type === 'table').length === 2, 'tables');
   });
 }, { web });

@@ -1,7 +1,9 @@
 // A very small IndexedDB wrapper. Holds unsent edits and remembered diagram layouts.
+import { EMBED } from './where.ts';
 type Store = 'drafts' | 'layouts';
 let db: Promise<IDBDatabase> | null = null;
 function open(): Promise<IDBDatabase> {
+  if (EMBED) return Promise.reject(new Error('Nothing is stored in an embedded board'));
   db ??= new Promise((ok, fail) => {
     const r = indexedDB.open('unlined', 1);
     r.onupgradeneeded = () => { r.result.createObjectStore('drafts'); r.result.createObjectStore('layouts'); };

@@ -2,10 +2,12 @@ import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { setLook, type Look, type Theme } from '../canvas/colors.ts';
+import { EMBED } from './where.ts';
 export type Mode = 'doc' | 'both' | 'canvas';
 interface Prefs { look: Look; theme: 'system' | 'light' | 'dark'; docFont: 'sans' | 'serif' | 'mono'; docWidth: 'narrow' | 'wide' | 'full'; split: number; sidebar: boolean; mode: Mode; minimap: boolean; sort: 'updated' | 'title' | 'created'; codeWidth: number; open: string[] }
 export const usePrefs = create<Prefs>()(persist(() => ({ look: 'black', theme: 'dark', docFont: 'sans', docWidth: 'wide', split: 0.42, sidebar: true, mode: 'both', minimap: false, sort: 'updated', codeWidth: 400, open: [] }) as Prefs, {
   name: 'unlined', version: 1,
+  ...(EMBED ? { storage: { getItem: () => null, setItem() {}, removeItem() {} } } : {}),
   // Before version 1 the app followed the system unless told otherwise. Dark is the starting point now.
   migrate: (old: any) => ({ ...old, theme: old?.theme === 'light' ? 'light' : 'dark' }),
 }));

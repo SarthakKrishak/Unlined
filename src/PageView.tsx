@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core';
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useLayoutEffect } from 'react';
 import { ArrowRightLeft, Columns2, Download, Ellipsis, FileText, History as HistoryIcon, Keyboard, PanelLeft, Play, Shapes, Star, Trash } from 'lucide-react';
 import type { PageRow } from '../shared/types.ts';
 import { CanvasPane } from './canvas/CanvasPane.tsx';
@@ -56,6 +56,8 @@ function Open({ session, engine, at, shortcuts, theme }: { session: Session; eng
   const mode: Mode = side.over && prefs.mode === 'both' ? 'doc' : prefs.mode, box = useRef<HTMLDivElement>(null), editor = useRef<Editor | null>(null), jumpTo = useRef<string | null>(null);
   // Panes are made the first time they are needed, then only hidden, so switching is instant.
   const [made, setMade] = useState({ doc: mode !== 'canvas', canvas: mode !== 'doc' });
+  // The side that goes out of sight must not get the next key.
+  useLayoutEffect(() => { const a = document.activeElement as HTMLElement | null; if (a && a !== document.body && box.current?.contains(a) && !a.offsetParent) { a.blur(); if (mode === 'canvas') engine.focus(); } }, [mode]);
   useEffect(() => setMade((m) => ({ doc: m.doc || mode !== 'canvas', canvas: m.canvas || mode !== 'doc' })), [mode]);
   if (row && (row.title !== session.meta.title || row.favorite !== session.meta.favorite || row.folder !== session.folder)) { session.meta = { ...session.meta, title: row.title, favorite: row.favorite, archived: row.archived }; session.folder = row.folder; }
   const title = row?.title ?? session.meta.title;

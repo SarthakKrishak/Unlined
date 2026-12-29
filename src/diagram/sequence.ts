@@ -98,7 +98,7 @@ export function sequence(m: Model): Laid {
     for (const b of blocks) {
       const c = ink(b.color, theme), pad = (deepest - b.depth) * 12;
       const x0 = cols[b.lo].x - 62 - pad, x1 = cols[b.hi].x + 62 + pad, box = { x: x0, y: b.y0, w: x1 - x0, h: b.y1 - b.y0 };
-      ops.push({ k: 0, d: rectPath(x0, b.y0, x1 - x0, b.y1 - b.y0, 7), fill: c.solid, o: theme === 'light' ? 0.06 : 0.13, b: box }, { k: 0, d: rectPath(x0, b.y0, x1 - x0, b.y1 - b.y0, 7), stroke: c.line, sw: 1.1, o: 0.8, b: box });
+      ops.push({ k: 0, d: rectPath(x0, b.y0, x1 - x0, b.y1 - b.y0, 7), fill: c.solid, o: (theme === 'light' ? 0.06 : 0.13) * (c.solid === TEXT[theme] ? 0.5 : 1), b: box }, { k: 0, d: rectPath(x0, b.y0, x1 - x0, b.y1 - b.y0, 7), stroke: c.line, sw: 1.1, o: 0.8, b: box });
       const tab = (ty: number, kind: string, label: string, icon?: string, color?: string) => {
         const c = ink(color ?? b.color, theme);
         const f = fontOf('sans', 12, true), w = widthOf(kind, f) + 18;
