@@ -7,6 +7,7 @@ import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
 import { chromePath } from './browser.mjs';
 import { eq, freePort, idOf, ok, root, saved, sleep, suite, textOf } from './harness.mjs';
+import { serve } from './static.mjs';
 
 const wordsIn = (page) => page.doc.map(textOf).join(' ').split(/\s+/).filter(Boolean);
 /** A folder picker that answers at once with a private folder, since a test cannot use the real one. */
@@ -97,6 +98,19 @@ const slow = () => suite('Slow connection', async ({ app, browser, check }) => {
   await check('a connection lost while the editor loads is explained, and trying again opens the page', async () => {
     const v = await visitor(); await v.hold(); await v.p.goto(app.url); await v.p.waitForSelector('.cards'); await v.p.getByRole('button', { name: 'New page' }).first().click(); await v.p.getByText('Opening the editor').waitFor();
     await v.drop(); await v.p.getByText('The editor did not load').waitFor(); eq(await v.p.getByText('A new version').count(), 0, 'no false news of an update:'); await v.release(); await v.p.getByRole('button', { name: 'Try again' }).click(); await v.p.waitForSelector('.ProseMirror'); await v.c.close();
+  });
+  await check('a visit that begins during a release ends up in the new version by itself', async () => {
+    const build = (p) => p.evaluate(() => [...document.scripts].some((s) => s.src.includes('/build/0/')) ? 'previous' : 'new'), how = [];
+    const visit = async (ms) => {
+      const port = await freePort(), front = { before: true }, site = await serve(path.join(root, 'dist-web'), port, root, front), v = await visitor(), s = await v.c.newCDPSession(v.p); await s.send('Network.enable'); await s.send('Network.emulateNetworkConditions', { offline: false, latency: 60, downloadThroughput: 600000, uploadThroughput: 300000 }); let loads = 0; v.p.on('domcontentloaded', () => { loads++; });
+      await v.p.goto(`http://localhost:${port}`, { waitUntil: 'commit' }); await sleep(ms); front.before = false; await v.p.waitForSelector('.home', { timeout: 15000 }); await v.p.getByRole('button', { name: 'New page' }).first().click(); await v.p.waitForSelector('.ProseMirror', { timeout: 15000 }); await v.p.locator('.ProseMirror').click(); await v.p.keyboard.type('Here'); await saved(v.p);
+      how.push(`${ms}: ${await build(v.p)}, ${loads}`); ok(loads <= 3, `loaded ${loads} times`); await v.c.close(); await site.stop();
+    };
+    const all = [0, 80, 160, 260, 400, 600, 900, 1300]; while (all.length) await Promise.all(all.splice(0, 4).map(visit));
+    ok(how.filter((x) => x.includes('new')).length >= 5, how.join('; '));
+  });
+  await check('a part that stays missing does not make the page load for ever', async () => {
+    const v = await visitor(); let loads = 0; v.p.on('domcontentloaded', () => { loads++; }); await v.p.route(/\/build\/index-.*\.js/, (r) => r.fulfill({ status: 404, body: 'gone' })); await v.p.goto(app.url).catch(() => {}); await sleep(3000); const n = loads; ok(n >= 2 && n <= 4, `${n} loads`); await sleep(1500); eq(loads, n, 'and then it stops:'); await v.c.close();
   });
   await check('a template chosen before the editor is here still lays out its diagrams', async () => {
     const v = await visitor(); await v.hold(); await v.p.goto(app.url); await v.p.waitForSelector('.cards'); await v.p.locator('.cards button').nth(1).click(); await sleep(300); await v.release(); await v.p.waitForSelector('.stage'); await v.p.waitForFunction(() => window.unlined.page()?.engine.scene.els.size);

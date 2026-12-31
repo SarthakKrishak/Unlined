@@ -114,12 +114,17 @@ on('GET', '/api/ping', () => ({ app: 'unlined', pid: process.pid, ...start }));
 /** These work before the pages folder is open. */
 const EARLY = ['/api/ping', '/api/quit', '/api/vault', '/api/events'];
 
+/** What the app's own page may do, the same as on the website. Text or a picture that gets into a page cannot run code or send anything away. */
+const PAGE_ONLY = {
+  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; font-src 'self' data:; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'referrer-policy': 'strict-origin-when-cross-origin',
+};
 async function staticFile(res: http.ServerResponse, file: string, cache: string, extra: Record<string, string> = {}) {
   const s = await fs.stat(file).catch(() => null);
   if (!s?.isFile()) return false;
   res.writeHead(200, {
     'content-type': MIME[path.extname(file).slice(1)] ?? 'application/octet-stream', 'content-length': s.size,
-    'cache-control': cache, 'x-content-type-options': 'nosniff', ...extra,
+    'cache-control': cache, 'x-content-type-options': 'nosniff', ...(file.endsWith('.html') ? PAGE_ONLY : {}), ...extra,
   });
   createReadStream(file).pipe(res);
   return true;

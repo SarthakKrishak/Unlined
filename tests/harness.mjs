@@ -8,13 +8,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openBrowser } from './browser.mjs';
 import { serve } from './static.mjs';
-export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const root = here;
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 /** Some numbers belong to other services, and browsers refuse to open them. */
 const REFUSED = [1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080];
 export const freePort = () => new Promise((ok) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(REFUSED.includes(port) ? freePort() : port)); }); });
 
 export async function startApp() {
+  const root = path.resolve(process.env.APP ?? here); // another version of the server and its build, to compare with
   if (!existsSync(path.join(root, 'dist/index.html'))) throw new Error('Run npm run build first');
   const dir = mkdtempSync(path.join(os.tmpdir(), 'unlined-test-')), port = await freePort(), url = `http://localhost:${port}`;
   const env = { ...process.env, UNLINED_VAULT: path.join(dir, 'vault'), UNLINED_CACHE: path.join(dir, 'cache'), UNLINED_CONFIG: path.join(dir, 'config.json'), UNLINED_PORT: String(port) };
@@ -68,7 +70,7 @@ export async function suite(name, run, o = {}) {
     p.setDefaultTimeout(6000 * SLOW);
     if (SLOW > 1) await (await ctx.newCDPSession(p)).send('Emulation.setCPUThrottlingRate', { rate: SLOW });
     p.on('pageerror', (e) => problems.push(`page error: ${e.stack?.slice(0, 500)}`));
-    p.on('console', (m) => { if (m.type() === 'error' && !(o.allowNetwork && /Failed to load resource|ERR_|EventSource/.test(m.text()))) problems.push(`console: ${m.text().slice(0, 300)}`); });
+    p.on('console', (m) => { if (m.type() === 'error' && !o.expected?.test(m.text()) && !(o.allowNetwork && /Failed to load resource|ERR_|EventSource/.test(m.text()))) problems.push(`console: ${m.text().slice(0, 300)}`); });
     await p.goto(`${app.url}/${hash}`);
     await p.waitForSelector('.app');
     return p;

@@ -5,6 +5,7 @@ import { protect } from '../web/client.ts';
 import { api, WEB } from './api.ts';
 import { setPrefs, usePrefs } from './prefs.ts';
 import { putPage, refreshLibrary, useLib } from './library.ts';
+import { folderIn } from './route.ts';
 import type { Template } from '../templates.ts';
 
 export const go = (hash: string) => { location.hash = hash; };
@@ -33,7 +34,7 @@ export async function trashPages(ids: string[]) {
 export async function renamePage(p: PageRow) { const t = await askText('Rename page', p.title, 'Rename'); if (t) await setMeta(p.id, { title: t }); }
 export async function newFolder(parent = '') { const n = await askText(parent ? `New folder in ${parent.split('/').pop()}` : 'New folder', '', 'Create'); if (n) await attempt(() => api('POST', '/folders', { path: parent ? `${parent}/${n}` : n })); }
 export async function renameFolder(f: string) { const cur = f.split('/').pop()!, n = await askText('Rename folder', cur, 'Rename'); if (n && n !== cur) await moveFolder(f, [...f.split('/').slice(0, -1), n].join('/')); }
-export const moveFolder = (from: string, to: string) => attempt(async () => { await api('POST', '/folders/move', { from, to }); setPrefs({ open: usePrefs.getState().open.map((f) => (f === from || f.startsWith(`${from}/`) ? to + f.slice(from.length) : f)) }); if (decodeURIComponent(location.hash) === `#/f/${from}`) go(`#/f/${encodeURIComponent(to)}`); });
+export const moveFolder = (from: string, to: string) => attempt(async () => { await api('POST', '/folders/move', { from, to }); setPrefs({ open: usePrefs.getState().open.map((f) => (f === from || f.startsWith(`${from}/`) ? to + f.slice(from.length) : f)) }); if (folderIn(location.hash) === from) go(`#/f/${encodeURIComponent(to)}`); });
 export async function deleteFolder(f: string) {
   const n = [...useLib.getState().pages.values()].filter((p) => p.folder === f || p.folder.startsWith(`${f}/`)).length;
   if (!(await confirmDo(`Delete “${f.split('/').pop()}”?`, n ? `Its ${n === 1 ? 'page moves' : `${n} pages move`} to Trash, where you can restore ${n === 1 ? 'it' : 'them'}.` : 'The folder is empty.', 'Delete folder'))) return;
@@ -51,16 +52,25 @@ function diagramsIn(doc: Block[]): { doc: Block[]; canvas: El[] } {
   });
   return { doc: out, canvas };
 }
+/** The page in an .unlined file. Fails if it is something else. */
+function pageIn(text: string, name: string): { title: string; doc: Block[]; canvas: El[] } {
+  const j = JSON.parse(text), list = (v: unknown) => { if (v && !Array.isArray(v)) throw new Error('Not a page'); return (v || []) as any[]; };
+  const doc = list(j?.doc), canvas = list(j?.canvas);
+  if (!j || (!j.doc && !j.canvas) || doc.some((b) => typeof b?.type !== 'string') || canvas.some((e) => typeof e?.id !== 'string' || typeof e.type !== 'string')) throw new Error('Not a page');
+  return { title: typeof j.meta?.title === 'string' && j.meta.title.trim() ? j.meta.title : name, doc, canvas };
+}
 /** Brings in Markdown files, or pages copied from another Unlined folder. */
 export async function importFiles(files: File[], folder = '') {
   let n = 0;
   const { parseMarkdown } = await import('../doc/markdown.ts');
   for (const f of files) {
     if (WEB && /\.zip$/i.test(f.name)) { await (await import('../ui/Storage.tsx')).restoreBackup(f); continue; }
-    const text = await f.text(), title = f.name.replace(/\.(md|markdown|txt|unlined)$/i, '');
-    if (/\.unlined$/i.test(f.name)) { const j = JSON.parse(text); if (await newPage({ title: j.meta?.title ?? title, folder, doc: j.doc, canvas: j.canvas }, false)) n++; }
-    else if (/\.(md|markdown|txt)$/i.test(f.name)) { if (await newPage({ title, folder, ...diagramsIn(parseMarkdown(text)) }, false)) n++; }
-    else toast(`${f.name} is not a Markdown or Unlined file`, 'bad');
+    try {
+      const text = await f.text(), title = f.name.replace(/\.(md|markdown|txt|unlined)$/i, '');
+      if (/\.unlined$/i.test(f.name)) { if (await newPage({ ...pageIn(text, title), folder }, false)) n++; }
+      else if (/\.(md|markdown|txt)$/i.test(f.name)) { if (await newPage({ title, folder, ...diagramsIn(parseMarkdown(text)) }, false)) n++; }
+      else toast(`${f.name} is not a Markdown or Unlined file`, 'bad');
+    } catch (e) { console.error(f.name, e); toast(`${f.name} is damaged and could not be read`, 'bad'); }
   }
   if (n) toast(n === 1 ? 'Imported 1 page' : `Imported ${n} pages`);
 }

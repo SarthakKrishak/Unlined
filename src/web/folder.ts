@@ -1,6 +1,6 @@
 // A copy of every page in a real folder on the computer, and backups in one file. Pages always live in
 // the browser; the folder is written after them. A file that something else changed is never overwritten.
-import { ASSET_NAME, decodePage, EXT, IMAGE_EXT, safeFolder, safeName, type RawPage } from '../../shared/page.ts';
+import { ASSET_NAME, decodePage, EXT, HttpError, IMAGE_EXT, safeFolder, safeName, type RawPage } from '../../shared/page.ts';
 import { uid } from '../../shared/content.ts';
 import type { PageRow, TrashInfo } from '../../shared/types.ts';
 import { tx } from './db.ts';
@@ -168,7 +168,12 @@ export async function backup(v: WebVault, progress: (done: number, total: number
   let done = 0;
   const free = (dir: string, title: string) => { for (let n = 1; ; n++) { const p = `${dir ? `${dir}/` : ''}${safeName(title)}${n > 1 ? ` (${n})` : ''}${EXT}`; if (!used.has(p.toLowerCase())) { used.add(p.toLowerCase()); return p; } } };
   const step = () => { if (++done % 25 === 0) progress(done, total); };
-  for (const h of rows) { const f = await v.file(h.id); await z.add(free(f.head.folder, f.head.title), enc.encode(f.text), f.head.updated); step(); }
+  for (const h of rows) {
+    // One that was deleted since the list was made is in the trash. Anything else that goes wrong has to be heard of.
+    const f = await v.file(h.id).catch((e) => { if (e instanceof HttpError && e.status === 404) return null; throw new Error(`“${h.title}” could not be read, so there is no complete backup: ${e?.message ?? e}`); });
+    if (f) await z.add(free(f.head.folder, f.head.title), enc.encode(f.text), f.head.updated);
+    step();
+  }
   for (const i of trash) { const x = await v.trashed(i.id); if (x) await z.add(free('_trash', i.title), enc.encode(x.text), i.deletedAt); step(); }
   for (const n of names) { const b = await v.asset(n); if (b) await z.add(`_assets/${n}`, new Uint8Array(await b.arrayBuffer()), Date.now(), n.endsWith('.svg')); step(); }
   await tx(['kv'], 'readwrite', (t) => t.put('kv', Date.now(), 'backup'));

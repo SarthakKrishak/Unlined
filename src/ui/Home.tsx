@@ -5,6 +5,7 @@ import { deleteFolder, duplicate, fromTemplate, go, importFiles, newFolder, newP
 import { api, WEB } from '../lib/api.ts';
 import { useLib } from '../lib/library.ts';
 import { setPrefs, usePrefs } from '../lib/prefs.ts';
+import { folderIn } from '../lib/route.ts';
 import { TEMPLATES } from '../templates.ts';
 import { SafetyNotice } from './Storage.tsx';
 import { ago, attempt, Btn, confirmDo, Dialog, Menu, MenuList, toast, type Item } from './kit.tsx';
@@ -28,7 +29,7 @@ export const Home = memo(function Home({ route }: { route: string }) {
   const { pages, ready, folders, problems, root } = useLib(), { sort } = usePrefs();
   const [pick, setPick] = useState<Set<string>>(new Set()), [move, setMove] = useState<string[] | null>(null), [ctx, setCtx] = useState<{ p: PageRow; x: number; y: number } | null>(null), [over, setOver] = useState(false);
   const file = useRef<HTMLInputElement>(null), last = useRef<string | null>(null);
-  const folder = route.startsWith('#/f/') ? decodeURIComponent(route.slice(4)) : null, trash = route === '#/trash', view = route === '#/starred' ? 'starred' : route === '#/archive' ? 'archive' : folder !== null ? 'folder' : 'all';
+  const folder = folderIn(route), trash = route === '#/trash', view = route === '#/starred' ? 'starred' : route === '#/archive' ? 'archive' : folder !== null ? 'folder' : 'all';
   useEffect(() => { setPick(new Set()); }, [route]);
   const list = useMemo(() => {
     const l = [...pages.values()].filter((p) => (view === 'archive' ? p.archived : !p.archived && (view === 'starred' ? p.favorite : view === 'folder' ? p.folder === folder || p.folder.startsWith(`${folder}/`) : true)));

@@ -8,20 +8,21 @@ import type { Theme } from './colors.ts';
 export interface PathOp { k: 0; d: string; fill?: string; /** Filled where it lies over itself, too. Otherwise that would be a hole. */ over?: boolean; stroke?: string; sw?: number; dash?: number[]; o?: number; dx?: number; dy?: number; /** Drawn this much larger, line width included. */ z?: number; b?: Box; p?: Path2D }
 export interface TextOp { k: 1; s: string; x: number; y: number; w: number; fs: number; font: string; color: string; a: 'left' | 'center' | 'right'; up?: boolean; /** y is the line the letters stand on, not their middle. */ base?: boolean; b?: Box }
 export interface ImageOp { k: 2; src: string; x: number; y: number; w: number; h: number; b?: Box }
-export interface IconOp { k: 3; icon: string; x: number; y: number; s: number; color: string; theme: Theme; b?: Box }
+export interface IconOp { k: 3; icon: string; x: number; y: number; s: number; color: string; /** The colour somebody chose for it. */ tint?: string; theme: Theme; b?: Box }
 /** Lines or dots across the inside of the outline `d`. */
 export interface HatchOp { k: 4; d: string; lines: string; color: string; sw: number; dash?: number[]; gap: number; b?: Box; p?: Path2D; q?: Path2D }
 export type Op = PathOp | TextOp | ImageOp | IconOp | HatchOp;
 
 const images = new Map<string, HTMLImageElement>();
-let onReady: () => void = () => {};
-export function whenArtLoads(fn: () => void) { onReady = fn; }
+const loaded = new Set<() => void>();
+/** Called each time a picture arrives. Several canvases can be on the screen at once. */
+export function whenArtLoads(fn: () => void) { loaded.add(fn); return () => { loaded.delete(fn); }; }
 export function getImage(src: string): HTMLImageElement | null {
   let i = images.get(src);
   if (!i) {
     i = new Image();
     i.decoding = 'async';
-    i.onload = () => onReady();
+    i.onload = () => { for (const f of [...loaded]) f(); };
     setSrc(i, src);
     images.set(src, i);
   }
@@ -77,7 +78,7 @@ export function paint(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingCo
         break;
       }
       case 3: {
-        const art = iconArt(op.icon, op.color, op.theme);
+        const art = iconArt(op.icon, op.color, op.theme, op.tint);
         if (!art || op.s * scale < 3) break;
         ctx.save();
         ctx.translate(op.x, op.y);
@@ -86,7 +87,7 @@ export function paint(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingCo
         for (const l of art) {
           const p = (l.p ??= new Path2D(l.d));
           if (l.m) { ctx.save(); ctx.translate(l.m[0], l.m[1]); ctx.scale(l.m[2], l.m[2]); }
-          if (l.fill) { ctx.fillStyle = l.fill; ctx.fill(p); }
+          if (l.fill) { ctx.fillStyle = l.fill; if (l.o !== undefined) { const a = ctx.globalAlpha; ctx.globalAlpha = a * l.o; ctx.fill(p, l.eo ? 'evenodd' : 'nonzero'); ctx.globalAlpha = a; } else ctx.fill(p, l.eo ? 'evenodd' : 'nonzero'); }
           if (l.stroke) { ctx.strokeStyle = l.stroke; ctx.lineWidth = l.sw ?? 2; ctx.stroke(p); }
           if (l.m) ctx.restore();
         }
@@ -110,28 +111,29 @@ export function paint(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingCo
 const HATCH_ALPHA = 0.5;
 let clips = 0;
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** Items can come from a file or the clipboard of someone else, so whatever goes into the text of a picture is made harmless first, numbers included. */
+export const esc = (v: unknown) => { const s = String(v); return /[&<>"]/.test(s) ? s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') : s; };
 export function opsToSvg(ops: Op[], hrefs: Map<string, string>): string {
   let out = '';
   for (const op of ops) {
     if (op.k === 0) {
-      out += `<path d="${op.d}" fill="${op.fill ?? 'none'}" fill-rule="${op.over ? 'nonzero' : 'evenodd'}"` + (op.stroke ? ` stroke="${op.stroke}" stroke-width="${op.sw ?? 1.5}" stroke-linecap="round" stroke-linejoin="round"` : '') +
-        (op.dash ? ` stroke-dasharray="${op.dash.join(' ')}"` : '') + (op.o !== undefined ? ` opacity="${op.o}"` : '') +
-        (op.dx || op.dy || op.z ? ` transform="translate(${op.dx ?? 0} ${op.dy ?? 0})${op.z ? ` scale(${op.z})` : ''}"` : '') + '/>';
+      out += `<path d="${esc(op.d)}" fill="${esc(op.fill ?? 'none')}" fill-rule="${op.over ? 'nonzero' : 'evenodd'}"` + (op.stroke ? ` stroke="${esc(op.stroke)}" stroke-width="${esc(op.sw ?? 1.5)}" stroke-linecap="round" stroke-linejoin="round"` : '') +
+        (op.dash ? ` stroke-dasharray="${op.dash.join(' ')}"` : '') + (op.o !== undefined ? ` opacity="${esc(op.o)}"` : '') +
+        (op.dx || op.dy || op.z ? ` transform="translate(${esc(op.dx ?? 0)} ${esc(op.dy ?? 0)})${op.z ? ` scale(${esc(op.z)})` : ''}"` : '') + '/>';
     } else if (op.k === 1) {
       const m = /^(\d+) ([\d.]+)px (.*)$/.exec(op.font);
       const anchor = op.a === 'left' ? 'start' : op.a === 'center' ? 'middle' : 'end';
-      out += `<text x="${op.x}" y="${op.y}" fill="${op.color}" font-family="${esc(m?.[3] ?? 'sans-serif')}" font-size="${op.fs}" font-weight="${m?.[1] ?? 400}" text-anchor="${anchor}"${op.base ? '' : ' dominant-baseline="central"'}${op.up ? ` transform="rotate(-90 ${op.x} ${op.y})"` : ''} xml:space="preserve">${esc(op.s)}</text>`;
+      out += `<text x="${esc(op.x)}" y="${esc(op.y)}" fill="${esc(op.color)}" font-family="${esc(m?.[3] ?? 'sans-serif')}" font-size="${esc(op.fs)}" font-weight="${m?.[1] ?? 400}" text-anchor="${anchor}"${op.base ? '' : ' dominant-baseline="central"'}${op.up ? ` transform="rotate(-90 ${esc(op.x)} ${esc(op.y)})"` : ''} xml:space="preserve">${esc(op.s)}</text>`;
     } else if (op.k === 2) {
-      out += `<image href="${esc(hrefs.get(op.src) ?? op.src)}" x="${op.x}" y="${op.y}" width="${op.w}" height="${op.h}" preserveAspectRatio="none"/>`;
+      out += `<image href="${esc(hrefs.get(op.src) ?? op.src)}" x="${esc(op.x)}" y="${esc(op.y)}" width="${esc(op.w)}" height="${esc(op.h)}" preserveAspectRatio="none"/>`;
     } else if (op.k === 4) {
       const id = `h${++clips}`; // several pictures may end up in one document
-      out += `<clipPath id="${id}"><path d="${op.d}" clip-rule="evenodd"/></clipPath><path d="${op.lines}" clip-path="url(#${id})" fill="none" stroke="${op.color}" stroke-width="${op.sw}" stroke-linecap="round" opacity="${HATCH_ALPHA}"${op.dash ? ` stroke-dasharray="${op.dash.join(' ')}"` : ''}/>`;
+      out += `<clipPath id="${id}"><path d="${esc(op.d)}" clip-rule="evenodd"/></clipPath><path d="${esc(op.lines)}" clip-path="url(#${id})" fill="none" stroke="${esc(op.color)}" stroke-width="${esc(op.sw)}" stroke-linecap="round" opacity="${HATCH_ALPHA}"${op.dash ? ` stroke-dasharray="${op.dash.join(' ')}"` : ''}/>`;
     } else {
-      const art = iconArt(op.icon, op.color, op.theme);
+      const art = iconArt(op.icon, op.color, op.theme, op.tint);
       if (!art) continue;
-      out += `<g transform="translate(${op.x} ${op.y}) scale(${op.s / 24})" stroke-linecap="round" stroke-linejoin="round">` + art.map((l) =>
-        `<path d="${l.d}" fill="${l.fill ?? 'none'}"${l.stroke ? ` stroke="${l.stroke}" stroke-width="${l.sw ?? 2}"` : ''}${l.m ? ` transform="translate(${l.m[0]} ${l.m[1]}) scale(${l.m[2]})"` : ''}/>`).join('') + '</g>';
+      out += `<g transform="translate(${esc(op.x)} ${esc(op.y)}) scale(${op.s / 24})" stroke-linecap="round" stroke-linejoin="round">` + art.map((l) =>
+        `<path d="${l.d}" fill="${esc(l.fill ?? 'none')}"${l.eo ? ' fill-rule="evenodd"' : ''}${l.o !== undefined ? ` opacity="${l.o}"` : ''}${l.stroke ? ` stroke="${esc(l.stroke)}" stroke-width="${l.sw ?? 2}"` : ''}${l.m ? ` transform="translate(${l.m[0]} ${l.m[1]}) scale(${l.m[2]})"` : ''}/>`).join('') + '</g>';
     }
   }
   return out;

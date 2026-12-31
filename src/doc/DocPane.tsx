@@ -6,6 +6,7 @@ import { AArrowDown, AArrowUp, ALargeSmall, Bold, CalendarDays, ChevronDown, Cod
 import type { Block, El } from '../../shared/types.ts';
 import type { Engine } from '../canvas/engine.ts';
 import { api, isImage, uploadImage } from '../lib/api.ts';
+import { itemsIn } from '../lib/clip.ts';
 import { useLib } from '../lib/library.ts';
 import type { Session } from '../lib/session.ts';
 import { usePrefs, useTheme } from '../lib/prefs.ts';
@@ -70,9 +71,8 @@ export const DocPane = memo(function DocPane({ head, session, engine, openHref, 
         handlePaste: (view, ev) => {
           const d = ev.clipboardData;
           if (!d) return false;
-          const own = d.getData('application/x-unlined');
-          if (own) {
-            const j = JSON.parse(own) as { page: string; els: El[] };
+          const j = itemsIn(d);
+          if (j) {
             const pick = j.els.filter((x) => x.type === 'figure'), list = pick.length ? pick : j.els.filter((x) => x.type === 'diagram').length ? j.els.filter((x) => x.type === 'diagram') : j.els.slice(0, 1);
             if (j.page === session.id && list.length) { e.commands.insertContent(list.map((x) => ({ type: 'embed', attrs: { ref: x.id } }))); return true; }
           }
@@ -146,7 +146,7 @@ function DocBar({ editor, engine, toc, setToc, pickImage }: { editor: Editor; en
   const on = (n: string, a?: any) => editor.isActive(n, a);
   const c = () => editor.chain().focus();
   const kind = on('heading', { level: 1 }) ? 'Heading 1' : on('heading', { level: 2 }) ? 'Heading 2' : on('heading', { level: 3 }) ? 'Heading 3' : on('codeBlock') ? 'Code' : on('blockquote') ? 'Quote' : 'Text';
-  const figures = () => [...engine.scene.els.values()].filter((e) => e.type === 'figure' || e.type === 'diagram');
+  const figures = () => [...engine.scene.els.values()].filter((e) => e.type === 'figure' || e.type === 'diagram' || e.type === 'table');
   return (
     <div className="docbar" role="toolbar" aria-label="Text formatting">
       <Menu label={<>{kind}<ChevronDown size={13} /></>} title="Text style" className="wide" items={[
@@ -255,7 +255,7 @@ function Typeahead({ editor, engine, pageId, pickImage }: { editor: Editor; engi
   const [st, setSt] = useState<{ kind: '/' | '+'; q: string; from: number; x: number; y: number; up: boolean } | null>(null);
   const [i, setI] = useState(0), shut = useRef<number>(-1), box = useRef<HTMLDivElement>(null);
   const pages = useLib((s) => s.pages);
-  useSyncExternalStore(engine.subscribe, engine.version);
+  useSyncExternalStore(engine.subscribe, engine.changes);
   useEffect(() => {
     const f = () => {
       const { $from, empty } = editor.state.selection;
@@ -286,7 +286,7 @@ function Typeahead({ editor, engine, pageId, pickImage }: { editor: Editor; engi
         { label: 'Equation', icon: Sigma, words: 'formula maths math latex tex fraction integral chemistry', run: (e) => insertMath(e, true) }, { label: 'Equation in the text', icon: Sigma, words: 'inline formula maths math latex tex', run: (e) => insertMath(e, false) },
         { label: 'Callout', icon: Info, words: 'note tip warning', run: (e) => e.chain().focus().wrapIn('callout').run() }, { label: 'Quote', icon: Quote, words: 'blockquote', run: (e) => e.chain().focus().toggleBlockquote().run() }, { label: 'Divider', icon: Minus, words: 'line rule', run: (e) => e.chain().focus().setHorizontalRule().run() },
         { label: 'Today’s date', icon: CalendarDays, words: 'date time', run: put(new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) + ' ') },
-        ...[...engine.scene.els.values()].filter((x) => x.type === 'figure' || x.type === 'diagram').map((x): Pick => ({ label: titleOf(x, engine), hint: 'From the canvas', icon: Shapes, words: 'figure diagram embed canvas', run: put([{ type: 'embed', attrs: { ref: x.id } }]) })),
+        ...[...engine.scene.els.values()].filter((x) => x.type === 'figure' || x.type === 'diagram' || x.type === 'table').map((x): Pick => ({ label: titleOf(x, engine), hint: 'From the canvas', icon: Shapes, words: `${x.type === 'table' ? 'table' : 'figure diagram'} embed canvas`, run: put([{ type: 'embed', attrs: { ref: x.id } }]) })),
       ];
       return all.filter((p) => `${p.label} ${p.words ?? ''}`.toLowerCase().includes(st.q)).slice(0, 40);
     }
@@ -296,7 +296,7 @@ function Typeahead({ editor, engine, pageId, pickImage }: { editor: Editor; engi
     for (const h of headingsOf(editor.state.doc)) if (h.text.toLowerCase().includes(st.q) && out.length < 24) out.push({ label: h.text, hint: 'Heading here', icon: Heading2, run: link({ at: `h:${h.text}`, label: h.text }) });
     for (const f of engine.scene.els.values()) if (f.type === 'figure' && f.name.toLowerCase().includes(st.q) && out.length < 34) out.push({ label: f.name, hint: 'On the canvas', icon: Shapes, run: link({ at: f.id, label: f.name }) });
     return out;
-  }, [st, pages, engine.version()]);
+  }, [st, pages, engine.changes()]);
 
   const choose = (p: Pick) => { if (!st) return; editor.chain().focus().deleteRange({ from: st.from, to: editor.state.selection.from }).run(); setSt(null); p.run(editor); };
   const ref = useRef({ st, items, i, choose });

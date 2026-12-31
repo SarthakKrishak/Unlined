@@ -149,20 +149,29 @@ export class Session {
       this.retry = Math.min(this.retry * 1.7, 8000);
     }
   }
+  /** The copy made for a conflict that is not settled yet, and what it holds. Trying again goes on with it instead of making another. */
+  private copy: { id: string; has: Known } | null = null;
   /** The page also changed somewhere else. Keep both: ours becomes a copy, then the newest loads. */
   private async conflict() {
     const here = (rev = -1): Known => { const doc = this.doc?.().content.content ?? null; return { rev, ack: doc, seen: doc, els: new Map(this.scene.els) }; };
-    let copy = here();
-    const { id } = await api<PageRow>('POST', '/pages', { title: `${this.meta.title} (my edits)`, folder: this.folder, doc: this.blocks(), canvas: [...this.scene.els.values()] });
+    if (!this.copy) { const has = here(); this.copy = { id: (await api<PageRow>('POST', '/pages', { title: `${this.meta.title} (my edits)`, folder: this.folder, doc: this.blocks(), canvas: [...this.scene.els.values()] })).id, has }; }
+    const c = this.copy;
     // Typing goes on meanwhile. The copy gets all of it before the page is replaced.
     await this.load(async () => {
-      for (let d = this.diff(copy); !isEmptyPatch(d.patch); d = this.diff(copy)) {
-        const now = here();
-        if (copy.rev < 0) d.patch.base = (await api<PageData>('GET', `/pages/${id}`)).rev;
-        now.rev = (await api<{ rev: number }>('POST', `/pages/${id}/patch`, d.patch)).rev; copy = now;
+      try {
+        for (let d = this.diff(c.has); !isEmptyPatch(d.patch); d = this.diff(c.has)) {
+          const now = here();
+          if (c.has.rev < 0) d.patch.base = (await api<PageData>('GET', `/pages/${c.id}`)).rev;
+          now.rev = (await api<{ rev: number }>('POST', `/pages/${c.id}/patch`, d.patch)).rev; c.has = now;
+        }
+      } catch (e) {
+        if (![404, 409].includes((e as ApiError).status)) throw e;
+        this.copy = null; // somebody deleted or changed the copy, so the next try makes its own
+        throw new ApiError(500, 'The copy with your edits has to be made again');
       }
       return true;
     });
+    this.copy = null;
     await idb.del('drafts', this.id).catch(() => {});
     this.say(`This page was edited in two places at once. Your version was saved next to it as "${this.meta.title} (my edits)".`);
   }

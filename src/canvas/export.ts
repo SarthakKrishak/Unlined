@@ -7,7 +7,7 @@ import { addressOf } from '../lib/api.ts';
 import { ensure } from '../diagram/store.ts';
 import { PAPER, type Theme } from './colors.ts';
 import { iconsReady } from './icons.ts';
-import { opsToSvg, type Op } from './ops.ts';
+import { esc, opsToSvg, type Op } from './ops.ts';
 import { ensureFormula, isFormula, pictureOf } from './picture.ts';
 import { outer } from './scene.ts';
 import { grow, union, type Box } from './shapes.ts';
@@ -42,7 +42,7 @@ export async function toSvg(list: El[], o: ExportOpts, frame?: Box): Promise<{ s
   const area = grow(b!, o.pad ?? 16), w = Math.ceil(area.w), h = Math.ceil(area.h);
   const css = (await Promise.all(FONTS.filter(([n]) => faces.includes(n)).map(async ([n, u, wt]) => `@font-face{font-family:"${n}";src:url(${await dataUrl(u)}) format("woff2");font-weight:${wt}}`))).join('');
   let body = '';
-  for (const [e, ops] of pics) { const k = e.type === 'diagram' ? (e.k ?? 1) : 1; body += `<g transform="translate(${+(e.x - area.x).toFixed(2)} ${+(e.y - area.y).toFixed(2)})${k !== 1 ? ` scale(${k})` : ''}${e.rot ? ` rotate(${e.rot} ${e.w / 2} ${e.h / 2})` : ''}"${e.opacity !== undefined ? ` opacity="${e.opacity}"` : ''}>${opsToSvg(ops, hrefs)}</g>`; }
+  for (const [e, ops] of pics) { const k = e.type === 'diagram' ? (e.k ?? 1) : 1; body += `<g transform="translate(${+(e.x - area.x).toFixed(2)} ${+(e.y - area.y).toFixed(2)})${k !== 1 ? ` scale(${esc(k)})` : ''}${e.rot ? ` rotate(${esc(e.rot)} ${e.w / 2} ${e.h / 2})` : ''}"${e.opacity !== undefined ? ` opacity="${esc(e.opacity)}"` : ''}>${opsToSvg(ops, hrefs)}</g>`; }
   return { w, h, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${css ? `<style>${css}</style>` : ''}${o.background ? `<rect width="100%" height="100%" fill="${PAPER[o.theme]}"/>` : ''}${body}</svg>` };
 }
 export async function toPng(list: El[], o: ExportOpts & { scale: number }, frame?: Box): Promise<Blob> {

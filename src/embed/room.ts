@@ -26,7 +26,7 @@ type Post = (m: object) => void;
 export function setTheme(theme: unknown, look: unknown) {
   setPrefs({ ...(theme === 'light' || theme === 'dark' || theme === 'system' ? { theme } : {}), ...(typeof look === 'string' && Object.hasOwn(LOOKS, look) ? { look: look as Look } : {}) });
 }
-const words = (list: Iterable<El | null>) => { let s = ''; for (const e of list) if (e) s += ('text' in e ? e.text ?? '' : '') + ('label' in e ? e.label ?? '' : '') + ('name' in e ? e.name ?? '' : '') + ('code' in e ? e.code : ''); return s; };
+const words = (list: Iterable<El | null>) => { let s = ''; for (const e of list) if (e) s += ('text' in e ? e.text ?? '' : '') + ('label' in e ? e.label ?? '' : '') + ('name' in e ? e.name ?? '' : '') + ('code' in e ? e.code : '') + ('cells' in e ? e.cells.flat().join('') : ''); return s; };
 const soon = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<void>((ok) => setTimeout(ok, ms))]);
 
 export class Room {

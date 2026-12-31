@@ -105,14 +105,27 @@ export interface DiagramEl extends Base {
   /** Drawing scale, 1 when unset. */
   k?: number;
 }
-export interface IconEl extends Base { type: 'icon'; icon: string; color?: string; label?: string }
+export interface IconEl extends Base { type: 'icon'; icon: string; color?: string; label?: string; face?: Face }
 export interface ImageEl extends Base { type: 'image'; src: string; alt?: string }
 export interface CodeEl extends Base { type: 'code'; code: string; lang: string }
 export type DeviceKind = 'phone' | 'tablet' | 'browser' | 'laptop';
 export interface DeviceEl extends Base { type: 'device'; device: DeviceKind }
+export type TableLook = 'clean' | 'bold' | 'lines';
+export interface TableEl extends Base {
+  type: 'table';
+  /** Row by row, all equally long. */
+  cells: string[][];
+  cols: number[];
+  /** The least height of each row. It grows with what is written in it. */
+  rows: number[];
+  look: TableLook; color: string;
+  /** Whether the first row, and the first column, are headings. */
+  head: boolean; side?: boolean;
+  face?: Face; fs?: number; align?: Align; tc?: string;
+}
 
 export type El =
-  | ShapeEl | TextEl | NoteEl | DrawEl | LineEl | FigureEl | DiagramEl | IconEl | ImageEl | CodeEl | DeviceEl;
+  | ShapeEl | TextEl | NoteEl | DrawEl | LineEl | FigureEl | DiagramEl | IconEl | ImageEl | CodeEl | DeviceEl | TableEl;
 
 // ---------------------------------------------------------------- live events (server to browser)
 

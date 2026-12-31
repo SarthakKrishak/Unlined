@@ -31,7 +31,7 @@ Backend [color: blue] {
 }
 ```
 
-Press `?` anywhere for the keyboard shortcuts. Some useful ones on the canvas: `R` rectangle, `C` circle, `D` diamond, `A` arrow, `L` line, `P` pen, `T` text, `M` equation, `.` and `,` to turn what is selected, and `Ctrl+Shift+>` or `Ctrl+Shift+<` for larger or smaller text, which also works in documents.
+Press `?` anywhere for the keyboard shortcuts. Some useful ones on the canvas: `R` rectangle, `C` circle, `D` diamond, `B` table, `A` arrow, `L` line, `P` pen, `T` text, `M` equation, `.` and `,` to turn what is selected, and `Ctrl+Shift+>` or `Ctrl+Shift+<` for larger or smaller text, which also works in documents.
 
 ## Equations
 
@@ -109,4 +109,4 @@ Push to `main`. Vercel builds it with the settings in `vercel.json`. Anyone open
 
 ## Credits
 
-Icons: [Lucide](https://lucide.dev) (ISC) and [Simple Icons](https://simpleicons.org) (CC0). Brand names and logos belong to their owners.
+Icons: [Lucide](https://lucide.dev) (ISC), [Simple Icons](https://simpleicons.org) (CC0) and [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Brand names and logos belong to their owners.

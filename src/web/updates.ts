@@ -1,10 +1,11 @@
 // Gets new versions of the website to people who already have it open.
 import { create } from 'zustand';
 import { WEB } from '../lib/api.ts';
+import { replaced } from './fresh.ts';
 
-declare const __BUILD__: string;
 /** Newest first. Shown once to everyone after they get the update. Add an entry when something is worth telling. */
 export const NEWS: { id: string; date: string; items: string[] }[] = [
+  { id: '5', date: '31 December 2026', items: ['Tables on the canvas. Press B and click, or drag to choose how many rows and columns. Double-click a cell to write in it, and press Tab for the next one. There are three styles: clean, with a bold header, or only lines.', 'Copy cells from Excel or Google Sheets and paste them on the canvas to get a table.', 'New text on the canvas starts in the Hand typeface. What you already have stays as it is.', 'Hundreds of new icons for AI, agents, architecture and system design, and the logos of OpenAI, AWS, Azure, Groq, Cohere and many more. On the canvas, press / and type what you need, such as agent, vector database or load balancer.', 'They work in diagram code too: [icon: ai-agent].', 'Searching for icons understands several words and other names, so “lb”, “loadbalancer” and “load balancer” all find the same one.', 'Moving around the canvas takes less work, and a damaged item or file no longer gets in the way of the others.'] },
   { id: '4', date: '29 December 2026', items: ['Equations, in documents and on the canvas. Press the Σ button, type / and choose Equation, or write $x^2$ in a sentence. On the canvas, press M.', 'You do not need to know LaTeX: there are buttons for fractions, roots, sums, matrices and signs, ready-made formulas, and words like sqrt or pi turn into what they mean. Chemistry works too.', 'Equations stay sharp at any zoom and in every export, and pasted LaTeX and formulas from other sites are recognised.'] },
   { id: '3', date: '29 December 2026', items: ['Text can have a colour and any size, in documents and on the canvas. Ctrl+Shift+> and Ctrl+Shift+< make it larger and smaller.', 'Everything on the canvas can be turned: drag the round handle above it, or press . and ,', 'Shapes start as a plain outline, white on dark and black on light, and can be hatched, cross-hatched or dotted. C draws a circle.', 'Lines go exactly where you draw them, also across a shape. Only arrows hold on to shapes.', 'For developers: the canvas can be put into other apps as a live whiteboard, for example in a meeting. The guide is linked at the end of Settings.', 'Fixed: words typed at the moment a page was also changed in another tab could go missing.'] },
   { id: '2', date: '29 December 2026', items: ['Unlined is black now. There are five more themes, each in dark and light: open Settings to choose one.', 'New shapes start out neutral instead of green.'] },
@@ -21,8 +22,7 @@ let last = 0, hidden = 0;
 async function check() {
   last = Date.now();
   if (useUpdate.getState().ready) return;
-  const r = await fetch('/version.json', { cache: 'no-store' }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
-  if (r?.build && r.build !== __BUILD__) useUpdate.setState({ ready: true });
+  if (await replaced()) useUpdate.setState({ ready: true });
 }
 /** The copy for offline use is several times the size of the app on screen, so it waits until `first` is done. */
 export function watchForUpdates(first: Promise<unknown>) {

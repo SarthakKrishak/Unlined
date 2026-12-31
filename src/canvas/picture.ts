@@ -8,12 +8,13 @@ import { codeOps, codeSize } from './codeblock.ts';
 import type { Op } from './ops.ts';
 import { arcPts, elbow, headPath, linePath, pointAlong, sideOf, tidy, trimmed, type Dir } from './route.ts';
 import { edgePoint, ellipsePath, hatch, ptsBox, rectPath, shapePath, textInset, type Box, type Pt } from './shapes.ts';
+import { forgetTables, gridOf, tableOps } from './table.ts';
 import { fontOf, LINE, sizeText } from './text.ts';
 import { boxOf, middle, sized, turn } from './turn.ts';
 import { getStroke } from 'perfect-freehand';
 
 const cache: Record<Theme, WeakMap<El, Op[]>> = { light: new WeakMap(), dark: new WeakMap() };
-export function forgetPictures() { cache.light = new WeakMap(); cache.dark = new WeakMap(); }
+export function forgetPictures() { cache.light = new WeakMap(); cache.dark = new WeakMap(); forgetTables(); }
 onLook(forgetPictures);
 /** After a pure move the drawing is identical, so hand it to the new object. */
 export function carryPicture(from: El, to: El) {
@@ -29,7 +30,7 @@ export function pictureOf(el: El, theme: Theme): Op[] {
 
 const DASH = { solid: undefined, dashed: [8, 6], dotted: [1.5, 5] } as const;
 /** The size of an item's text, or 0 if it has none that can be sized. */
-export const fsOf = (e: El): number => (e.type === 'text' ? e.fs ?? 20 : e.type === 'note' ? e.fs ?? 18 : e.type === 'shape' ? e.fs ?? 16 : e.type === 'line' && e.label ? e.fs ?? 14 : 0);
+export const fsOf = (e: El): number => (e.type === 'text' ? e.fs ?? 20 : e.type === 'note' ? e.fs ?? 18 : e.type === 'shape' ? e.fs ?? 16 : e.type === 'table' ? e.fs ?? 16 : e.type === 'line' && e.label ? e.fs ?? 14 : 0);
 
 export function labelBox(el: Extract<El, { type: 'shape' | 'note' }>): { w: number; pad: number; cy: number } {
   if (el.type === 'note') return { w: el.w - 28, pad: 14, cy: el.h / 2 };
@@ -112,12 +113,13 @@ function build(el: El, theme: Theme): Op[] {
     }
     case 'icon': {
       const c = ink(el.color, theme), s = el.label ? Math.min(el.w, el.h - 22) : Math.min(el.w, el.h);
-      const ops: Op[] = [{ k: 3, icon: el.icon, x: (el.w - s) / 2, y: 0, s, color: el.color ? c.line : TEXT[theme], theme }];
-      if (el.label) ops.push(...lines(el.label, el.w / 2, el.h - 9, 14, 'sans', false, TEXT[theme], 'center', Infinity));
+      const ops: Op[] = [{ k: 3, icon: el.icon, x: (el.w - s) / 2, y: 0, s, color: el.color ? c.line : TEXT[theme], ...(el.color && el.color !== 'ink' ? { tint: c.solid } : {}), theme }];
+      if (el.label) ops.push(...lines(el.label, el.w / 2, el.h - 9, 14, el.face ?? 'sans', false, TEXT[theme], 'center', Infinity));
       return ops;
     }
     case 'image': return [{ k: 2, src: el.src, x: 0, y: 0, w: el.w, h: el.h }];
     case 'code': return codeOps(el, theme);
+    case 'table': return tableOps(el, theme);
     case 'device': return deviceOps(el.device, el.w, el.h, theme);
     case 'diagram': return [];
   }
@@ -264,6 +266,7 @@ export function fit(el: El): El {
     const need = el.type === 'note' ? t.h + 28 : (t.h + 12) / textInset(el.shape)[1];
     return need > el.h ? sized(el, el.w, Math.ceil(need)) : el;
   }
+  if (el.type === 'table') { const g = gridOf(el); return g.w === el.w && g.h === el.h ? el : sized(el, g.w, g.h); }
   if (el.type === 'code') { const s = codeSize(el); return s.w !== el.w || s.h !== el.h ? sized(el, s.w, s.h) : el; }
   if (el.type === 'diagram') {
     const d = drawnOf(el, 'light'), k = el.k ?? 1;

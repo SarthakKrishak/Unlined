@@ -78,6 +78,7 @@ export function extractText(doc: Block[], els: El[]): { text: string; links: str
     else if (e.type === 'code') out.push(e.code);
     else if (e.type === 'figure') out.push(e.name);
     else if (e.type === 'icon' || e.type === 'line') { if (e.label) out.push(e.label); }
+    else if (e.type === 'table') { for (const r of e.cells ?? []) out.push(r.join(' '), '\n'); }
     else if ('text' in e && e.text) out.push(e.text);
     const id = pageIdFromHref(e.link);
     if (id) links.add(id);

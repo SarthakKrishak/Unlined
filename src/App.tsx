@@ -6,10 +6,13 @@ import { WEB } from './lib/api.ts';
 import { currentPage } from './lib/current.ts';
 import { recoverAll } from './lib/drafts.ts';
 import { editorNow, loadEditor, loadRest } from './lib/editor.ts';
+import { startOver } from './web/fresh.ts';
 import { useLib, whenListed, whenOnline } from './lib/library.ts';
+import { decoded, folderIn } from './lib/route.ts';
 import { setPrefs, toggleSidebar, usePrefs, useSidebar, useTheme, type Mode } from './lib/prefs.ts';
 import { TEMPLATES } from './templates.ts';
 import { SettingsDialog, ShortcutsDialog } from './ui/Dialogs.tsx';
+import { Guard } from './ui/Guard.tsx';
 import { Home } from './ui/Home.tsx';
 import { Btn, Overlays, toast } from './ui/kit.tsx';
 import { Palette, type Command } from './ui/Palette.tsx';
@@ -33,7 +36,7 @@ export function App() {
   }, [theme, look]);
   const m = /^#\/p\/([^?]+)(?:\?at=(.*))?$/.exec(route);
   const folder = useRef('');
-  folder.current = route.startsWith('#/f/') ? decodeURIComponent(route.slice(4)) : m ? (useLib.getState().pages.get(m[1])?.folder ?? '') : '';
+  folder.current = folderIn(route) ?? (m ? (useLib.getState().pages.get(m[1])?.folder ?? '') : '');
 
   useEffect(() => {
     // Edits that a crash or a closed window left behind are saved as soon as the server answers.
@@ -81,7 +84,7 @@ export function App() {
         {!online && <div className="offline" role="alert">Unlined’s local server has stopped. Keep writing: edits are held in this browser and saved when it is back.</div>}
         {!side.open && !m && <Btn className="showside" icon={PanelLeft} title="Show sidebar (Ctrl+\)" run={toggleSidebar} />}
         {wait ? <div className="waiting">{wait.error ? WEB ? <><h2>Your pages can’t be opened</h2><p>{wait.error}</p><button className="main" onClick={() => location.reload()}>Reload</button></> : <><h2>Your pages folder can’t be opened</h2><p>{wait.error}</p><p>If it is on another drive, connect it and restart Unlined, or choose a folder in Settings.</p><button className="main" onClick={settings}>Open Settings</button></> : <><h2>Reading your pages</h2><progress max={wait.total || undefined} value={wait.total ? wait.done : undefined} /><p>{wait.total ? `${wait.done.toLocaleString()} of ${wait.total.toLocaleString()}. This happens once per folder.` : 'Looking through the folder.'}</p></>}</div>
-          : m ? <Page id={m[1]} at={m[2] ? decodeURIComponent(m[2]) : null} theme={theme} shortcuts={keys} /> : <Home route={route} />}
+          : <Guard key={m ? m[1] : 'home'}>{m ? <Page id={m[1]} at={m[2] ? decoded(m[2]) : null} theme={theme} shortcuts={keys} /> : <Home route={route} />}</Guard>}
       </div>
       {open === 'palette' && <Palette close={() => setOpen(null)} commands={commands} />}
       {open === 'settings' && <SettingsDialog close={() => setOpen(null)} />}
@@ -93,7 +96,7 @@ export function App() {
 /** Opens at once when the editor is already here, which it is unless someone is very quick or their connection slow. */
 function Page(p: { id: string; at: string | null; theme: Theme; shortcuts(): void }) {
   const [part, setPart] = useState(editorNow), [failed, setFailed] = useState(false);
-  useEffect(() => { let live = true; if (!part) loadEditor().then((x) => { if (live) setPart(x); }, () => { if (live) setFailed(true); }); return () => { live = false; }; }, []);
+  useEffect(() => { let live = true; if (!part) loadEditor().then((x) => { if (live) setPart(x); }, async () => { if (live && !(await startOver())) setFailed(true); }); return () => { live = false; }; }, []);
   // Nothing is open yet, so there is nothing to lose by starting over when the connection is back.
   useEffect(() => { if (!failed) return; const f = () => location.reload(); window.addEventListener('online', f); return () => window.removeEventListener('online', f); }, [failed]);
   if (part) return <part.PageView {...p} />;

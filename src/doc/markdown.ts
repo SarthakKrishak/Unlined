@@ -24,10 +24,12 @@ export function parseMarkdown(md: string): Block[] {
     return out;
   });
 }
+/** A table from the canvas as one of the document. */
+const tableBlock = (cells: string[][], head: boolean): Block => ({ type: 'table', content: cells.map((r, i) => ({ type: 'tableRow', content: r.map((s) => ({ type: head && !i ? 'tableHeader' : 'tableCell', content: [{ type: 'paragraph', ...(s ? { content: [{ type: 'text', text: s.replace(/\s*\n\s*/g, ' ') }] } : {}) }] })) })) });
 export function toMarkdown(doc: Block[], els: Map<string, El> = new Map(), title?: string): string {
   // Diagrams travel as their code, so nothing is lost outside the app.
   const swap = (b: Block): Block => {
-    if (b.type === 'embed') { const e = els.get(b.attrs?.ref); if (e?.type === 'diagram') return { type: 'codeBlock', attrs: { language: `unlined-${e.kind}` }, content: [{ type: 'text', text: e.code }] }; return { ...b, attrs: { ...b.attrs, label: b.attrs?.label ?? (e?.type === 'figure' ? e.name : null) } }; }
+    if (b.type === 'embed') { const e = els.get(b.attrs?.ref); if (e?.type === 'diagram') return { type: 'codeBlock', attrs: { language: `unlined-${e.kind}` }, content: [{ type: 'text', text: e.code }] }; if (e?.type === 'table') return tableBlock(e.cells, e.head); return { ...b, attrs: { ...b.attrs, label: b.attrs?.label ?? (e?.type === 'figure' ? e.name : null) } }; }
     return b.content ? { ...b, content: b.content.map(swap) } : b;
   };
   const md = manager().serialize({ type: 'doc', content: doc.map(swap) as any });

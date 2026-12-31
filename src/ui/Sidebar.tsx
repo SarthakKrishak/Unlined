@@ -4,6 +4,7 @@ import { deleteFolder, moveFolder, newFolder, newPage, renameFolder, setMeta } f
 import { WEB } from '../lib/api.ts';
 import { useLib } from '../lib/library.ts';
 import { setPrefs, toggleSidebar, usePrefs } from '../lib/prefs.ts';
+import { folderIn } from '../lib/route.ts';
 import { Btn, keys, MenuList, toast } from './kit.tsx';
 import { StorageLine } from './Storage.tsx';
 
@@ -14,7 +15,7 @@ export const Sidebar = memo(function Sidebar({ route, search, settings }: { rout
   const { pages, folders, online } = useLib(), list = usePrefs((s) => s.open), open = useMemo(() => new Set(list), [list]);
   const [ctx, setCtx] = useState<{ f: string; x: number; y: number } | null>(null), [over, setOver] = useState<string | null>(null);
   const count = useMemo(() => { const m = new Map<string, number>(); for (const p of pages.values()) if (!p.archived) for (let f = p.folder; f; f = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '') m.set(f, (m.get(f) ?? 0) + 1); return m; }, [pages]);
-  const cur = route.startsWith('#/f/') ? decodeURIComponent(route.slice(4)) : '';
+  const cur = folderIn(route) ?? '';
   const parents = useMemo(() => new Set(folders.filter((f) => f.includes('/')).map((f) => f.slice(0, f.lastIndexOf('/')))), [folders]);
   const toggle = (f: string) => { const n = new Set(open); if (n.has(f)) n.delete(f); else n.add(f); setPrefs({ open: [...n] }); };
   const shown = folders.filter((f) => { const s = f.split('/'); for (let i = 1; i < s.length; i++) if (!open.has(s.slice(0, i).join('/'))) return false; return true; });

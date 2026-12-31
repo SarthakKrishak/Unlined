@@ -13,7 +13,9 @@ import { setCurrent } from './lib/current.ts';
 import { useLib, whenOnline } from './lib/library.ts';
 import { closePage, keepPlace, openPage, placeOf } from './lib/pages.ts';
 import { setPrefs, toggleSidebar, usePrefs, useSidebar, type Mode } from './lib/prefs.ts';
+import { decoded } from './lib/route.ts';
 import type { Session } from './lib/session.ts';
+import { cleanOwn } from './embed/clean.ts';
 import { ExportDialog } from './ui/Export.tsx';
 import { MoveDialog } from './ui/Home.tsx';
 import { askText, attempt, Btn, Menu, toast } from './ui/kit.tsx';
@@ -38,7 +40,7 @@ export const PageView = memo(function PageView({ id, at, theme, shortcuts }: { i
       if (!live) return closePage(session);
       mine = session;
       const engine = new Engine();
-      engine.scene = session.scene; engine.model = modelOf; engine.setTheme(theme);
+      engine.scene = session.scene; engine.model = modelOf; engine.vet = cleanOwn; engine.setTheme(theme);
       setS({ session, engine });
     }, (e) => { if (live) setError(e.message); });
     return () => { live = false; if (mine) closePage(mine); };
@@ -68,7 +70,7 @@ function Open({ session, engine, at, shortcuts, theme }: { session: Session; eng
     if (!engine.scene.get(a)) return toast('That item is no longer on the canvas', 'bad');
     if (usePrefs.getState().mode === 'doc') { jumpTo.current = a; setPrefs({ mode: 'both' }); setTimeout(() => { if (jumpTo.current === a) { jumpTo.current = null; engine.goTo(a); } }, 60); } else engine.goTo(a);
   }, [engine]);
-  const openHref = useCallback((h: string) => { if (h.startsWith('#?at=')) jump(decodeURIComponent(h.slice(5))); else if (h.startsWith(`#/p/${id}?at=`)) jump(decodeURIComponent(h.split('?at=')[1])); else openLink(h); }, [id, jump]);
+  const openHref = useCallback((h: string) => { if (h.startsWith('#?at=')) jump(decoded(h.slice(5))); else if (h.startsWith(`#/p/${id}?at=`)) jump(decoded(h.split('?at=')[1])); else openLink(h); }, [id, jump]);
   const editCode = useCallback((x: string | null) => setCodeId(x), []);
   useEffect(() => { engine.onLink = openHref; }, [engine, openHref]);
   useEffect(() => { if (at) setTimeout(() => jump(at), 80); }, [at]);

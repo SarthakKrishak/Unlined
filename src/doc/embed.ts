@@ -15,6 +15,7 @@ export function titleOf(e: El | undefined, engine: Engine): string {
   if (!e) return 'Missing figure';
   if (e.type === 'figure') return e.name;
   if (e.type === 'diagram') return e.name || engine.model(e).title || { flow: 'Flowchart', cloud: 'Architecture diagram', erd: 'Data model', sequence: 'Sequence diagram', bpmn: 'Process diagram' }[e.kind];
+  if (e.type === 'table') return e.cells[0]?.filter(Boolean).join(', ').slice(0, 80) || 'Table';
   return ('text' in e && e.text) || ('label' in e && e.label) || 'Canvas item';
 }
 /** What an embed covers: a figure's contents, or a single element. */
@@ -55,7 +56,7 @@ export function embedView(ctx: DocContext): NodeViewRenderer {
         const s = z * dpr * (x.type === 'diagram' ? (x.k ?? 1) : 1);
         place(c, x, (x.x - box.x + ox) * z * dpr, (x.y - box.y) * z * dpr, s);
         c.globalAlpha = x.opacity ?? 1;
-        paint(c, pictureOf(x, engine.theme), s);
+        try { paint(c, pictureOf(x, engine.theme), s); } catch (err) { console.error('This item could not be drawn:', x.id, err); }
       }
     };
     const later = () => { stale = true; if (!raf) raf = requestAnimationFrame(draw); };

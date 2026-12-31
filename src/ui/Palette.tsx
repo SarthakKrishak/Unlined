@@ -10,7 +10,7 @@ export interface Command { label: string; keys?: string; run(): void }
 export function Palette({ close, commands }: { close(): void; commands: Command[] }) {
   const pages = useLib((s) => s.pages), [q, setQ] = useState(''), [hits, setHits] = useState<SearchHit[]>([]), [i, setI] = useState(0), box = useRef<HTMLDialogElement>(null), list = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current!.showModal(); }, []);
-  useEffect(() => { if (q.trim().length < 2) return setHits([]); const c = new AbortController(), t = setTimeout(() => { api<SearchHit[]>('GET', `/search?q=${encodeURIComponent(q)}`, undefined, { signal: c.signal }).then(setHits, () => {}); }, 70); return () => { clearTimeout(t); c.abort(); }; }, [q]);
+  useEffect(() => { if (q.trim().length < 2) return setHits([]); const c = new AbortController(), t = setTimeout(() => { api<SearchHit[]>('GET', `/search?q=${encodeURIComponent(q)}`, undefined, { signal: c.signal }).then((l) => { if (!c.signal.aborted) setHits(l); }, () => {}); }, 70); return () => { clearTimeout(t); c.abort(); }; }, [q]);
   const items = useMemo(() => {
     const s = q.toLowerCase().trim(), all = [...pages.values()];
     const named = (s ? all.filter((p) => p.title.toLowerCase().includes(s)) : all.filter((p) => !p.archived)).sort((a, b) => (s ? +b.title.toLowerCase().startsWith(s) - +a.title.toLowerCase().startsWith(s) : 0) || b.updated - a.updated).slice(0, 9);

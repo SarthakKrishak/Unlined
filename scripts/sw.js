@@ -26,10 +26,12 @@ self.addEventListener('fetch', (e) => {
       return (await Promise.race([net.catch(() => null), slow])) ?? (await saved) ?? net;
     })());
   } else if (u.pathname.startsWith('/build/') || u.pathname.startsWith('/icons/')) {
+    // What is in /build/ never changes under its name. The icons can, so those of an older version only help out offline.
+    const icon = u.pathname.startsWith('/icons/');
     e.respondWith((async () => {
-      const hit = await newest(u.pathname);
+      const hit = icon ? await (await caches.open(cacheName)).match(u.pathname) : await newest(u.pathname);
       if (hit) return hit;
-      const r = await fetch(e.request);
+      const r = await fetch(e.request).catch(async (err) => { const old = icon && (await newest(u.pathname)); if (old) return old; throw err; });
       if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(cacheName).then((c) => c.put(u.pathname, copy))); }
       return r;
     })());

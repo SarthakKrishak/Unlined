@@ -4,7 +4,7 @@
 // only copies that buffer. A repaint that takes too long is spread over several frames while the old
 // buffer stays on screen, so interaction never waits for a big page. Edits repaint just their area.
 import { uid } from '../../shared/content.ts';
-import type { Anchor, Dash, DiagramEl, El, Face, FillMode, Head, LineEl, Route, ShapeKind } from '../../shared/types.ts';
+import type { Anchor, Dash, DiagramEl, El, Face, FillMode, Head, LineEl, Route, ShapeKind, TableEl, TableLook } from '../../shared/types.ts';
 import { drawnOf, keyOf, onLaidOut } from '../diagram/store.ts';
 import { onMaths } from '../math/store.ts';
 import { currentLook, ink, PAPER, PICK, type Theme } from './colors.ts';
@@ -14,24 +14,26 @@ import { fit, forgetPictures, formulaReady, fsOf, isFormula, linePts, pictureOf,
 import { distToLine, pointAlong } from './route.ts';
 import { grow, hits, inside, insideShape, rectPath, shapePath, union, type Box, type Pt } from './shapes.ts';
 import { moveEl, outer, Scene, shiftLine, type Changes } from './scene.ts';
+import { addCol, addRow, cellAt, gridOf, leastOf, newTable, putCells, setCell, setCol, setRow, stretch, tableFor, tableOf, tableOps, type Manner } from './table.ts';
 import { FAMILY, LINE, nextSize, sizeText } from './text.ts';
 import { boxOf, canTurn, middle, place, turn, turned } from './turn.ts';
 
-export type Tool = 'select' | 'hand' | 'rectangle' | 'ellipse' | 'diamond' | 'arrow' | 'line' | 'pen' | 'text' | 'math' | 'note' | 'figure' | 'eraser';
+export type Tool = 'select' | 'hand' | 'rectangle' | 'ellipse' | 'diamond' | 'table' | 'arrow' | 'line' | 'pen' | 'text' | 'math' | 'note' | 'figure' | 'eraser';
 export interface View { x: number; y: number; k: number }
-export interface Defaults { color: string; fill: FillMode; sw: number; dash: Dash; face: Face; /** 'auto' runs straight to a free spot, and at right angles between two items. */ route: Route | 'auto'; h2: Head; pen: string; penSw: number; note: string; tc: string; fs: number }
+export interface Defaults { color: string; fill: FillMode; sw: number; dash: Dash; face: Face; /** 'auto' runs straight to a free spot, and at right angles between two items. */ route: Route | 'auto'; h2: Head; pen: string; penSw: number; note: string; tc: string; fs: number; table: TableLook }
 /** What a person is in the middle of, which is not part of the drawing yet. */
 export type Doing = { t: 'pen'; id: string; pts: number[]; color: string; sw: number } | { t: 'new'; el: El } | { t: 'move'; ids: Iterable<string>; dx: number; dy: number };
-export type Editing = { id: string; what: 'text' | 'label' | 'name' | 'code' } | null;
-type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'a' | 'b' | 'bend' | 'turn';
+export type Editing = { id: string; what: 'text' | 'label' | 'name' | 'code' } | { id: string; what: 'cell'; r: number; c: number; /** Begun by typing, so more is on its way. */ typed?: boolean } | null;
+type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'a' | 'b' | 'bend' | 'turn' | 'row' | 'col';
 
 /** A picture of many items, shown in their place while they are turned or resized. The items themselves change once, at the end. */
 interface Bulk { bmp: HTMLCanvasElement; at: Box; lines: Set<string> }
 type Drag =
   | { t: 'pan'; sx: number; sy: number; v: View }
-  | { t: 'press'; x: number; y: number; sx: number; sy: number; id: string; add: boolean; was: boolean; node: string | null }
+  | { t: 'press'; x: number; y: number; sx: number; sy: number; id: string; add: boolean; was: boolean; node: string | null; cell: [number, number] | null; /** Another cell was being written in, so this click goes on with the next one. */ write: boolean }
   | { t: 'move'; x: number; y: number; ids: Set<string>; dx: number; dy: number; lines: Set<string>; box: Box; copy: boolean; snaps: Box[]; bmp: HTMLCanvasElement | null; bmpAt: Box }
   | { t: 'node'; x: number; y: number; id: string; node: string; base: [number, number] }
+  | { t: 'grid'; x: number; y: number; from: TableEl; axis: 'row' | 'col'; at: number }
   | { t: 'marquee'; x: number; y: number; to: Pt; base: Set<string> }
   | { t: 'resize'; h: Handle; box: Box; ids: Set<string>; from: Map<string, El>; to: Box; bulk: Bulk | null }
   | { t: 'turn'; c: Pt; from: Map<string, El>; box: Box; start: number; base: number; by: number; bulk: Bulk | null }
@@ -51,8 +53,9 @@ export class Engine {
   sel = new Set<string>();
   node: string | null = null; // a node picked inside the one selected diagram
   editing: Editing = null;
+  private picked: { id: string; r: number; c: number } | null = null; // a cell in the one selected table
   theme: Theme = 'light'; look = currentLook();
-  style: Defaults = { color: 'ink', fill: 'none', sw: 1.5, dash: 'solid', face: 'sans', route: 'auto', h2: 'triangle', pen: 'ink', penSw: 3, note: 'yellow', tc: 'ink', fs: 20 };
+  style: Defaults = { color: 'ink', fill: 'none', sw: 1.5, dash: 'solid', face: 'hand', route: 'auto', h2: 'triangle', pen: 'ink', penSw: 3, note: 'yellow', tc: 'ink', fs: 20, table: 'clean' };
   onMenu: (x: number, y: number) => void = () => {};
   onInsert: () => void = () => {};
   onLink: (href: string) => void = () => {};
@@ -90,17 +93,30 @@ export class Engine {
   private subs = new Set<() => void>(); private ver = 0;
   private off: (() => void)[] = [];
   private art = new Set<() => void>();
-  constructor() { const go = () => { this.repaint(); for (const f of this.art) f(); }; whenArtLoads(go); whenIconsLoad(go); }
+  private deaf: (() => void) | null = null;
+  /** Pictures and icons arrive for everything on the screen. This one listens while it is shown, or while something draws from it. */
+  private hear() {
+    const on = !!this.root || this.art.size > 0;
+    if (on === !!this.deaf) return;
+    if (!on) { this.deaf!(); this.deaf = null; return; }
+    const go = () => { this.repaint(); for (const f of [...this.art]) f(); }, a = whenArtLoads(go), b = whenIconsLoad(go);
+    this.deaf = () => { a(); b(); };
+  }
   /** Called when an image or icon that was missing becomes available. */
-  onArt(fn: () => void) { this.art.add(fn); return () => { this.art.delete(fn); }; }
+  onArt(fn: () => void) { this.art.add(fn); this.hear(); return () => { this.art.delete(fn); this.hear(); }; }
 
   // ------------------------------------------------------------ wiring
   subscribe = (fn: () => void) => { this.subs.add(fn); return () => { this.subs.delete(fn); }; };
   version = () => this.ver;
-  notify() { this.ver++; for (const s of this.subs) s(); }
+  /** Counts everything but moves of the view, for whatever looks the same wherever the view is. */
+  changes = () => this.cver;
+  private cver = 0;
+  notify() { this.cver++; this.moved(); }
+  /** The view is somewhere else, and nothing more. This happens on every frame while panning and zooming. */
+  private moved() { this.ver++; for (const s of this.subs) s(); }
 
   mount(root: HTMLElement) {
-    this.root = root;
+    this.root = root; this.hear();
     const mk = () => { const c = document.createElement('canvas'); c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none'; root.prepend(c); return c; };
     this.live = mk(); this.base = mk();
     this.bctx = this.base.getContext('2d')!; this.lctx = this.live.getContext('2d')!;
@@ -113,7 +129,11 @@ export class Engine {
     // Focus is handled in down(). Left alone, the browser would take it back from a text box that just opened.
     listen('mousedown', (e) => { if (e.target === root) e.preventDefault(); });
     listen('dblclick', (e) => this.dbl(e)); listen('wheel', (e) => this.wheel(e), { passive: false });
-    listen('keydown', (e) => this.key(e)); listen('keyup', (e) => { if (e.code === 'Space') { this.space = false; this.cursor(); } });
+    listen('keydown', (e) => this.key(e));
+    // The key may come up somewhere else, or in another window. The next drag must not pan because of that.
+    const freed = (e: Event) => { if (this.space && (e.type === 'blur' || (e as KeyboardEvent).code === 'Space')) { this.space = false; this.cursor(); } };
+    window.addEventListener('keyup', freed, true); window.addEventListener('blur', freed);
+    this.off.push(() => { window.removeEventListener('keyup', freed, true); window.removeEventListener('blur', freed); });
     listen('contextmenu', (e) => { if (e.target !== root) return; e.preventDefault(); this.context(e); });
     this.off.push(() => ro.disconnect(), this.scene.subscribe((c, b) => this.changed(c, b)), onLaidOut((k) => this.laidOut(k)), onMaths(() => this.formulas()));
     // Letters of an alphabet that was not here yet change how text breaks into lines.
@@ -123,7 +143,7 @@ export class Engine {
   unmount() {
     for (const f of this.off) f();
     this.off = []; cancelAnimationFrame(this.raf); this.raf = 0;
-    this.base?.remove(); this.live?.remove(); this.root = null; this.buf = this.job = this.spare = null; this.stale = true;
+    this.base?.remove(); this.live?.remove(); this.root = null; this.buf = this.job = this.spare = null; this.stale = true; this.space = false; this.hear();
   }
   setTheme(t: Theme) { const look = currentLook(); if (t !== this.theme || look !== this.look) { this.theme = t; this.look = look; this.repaint(); this.notify(); } }
   private resize() {
@@ -197,14 +217,20 @@ export class Engine {
     this.job = null;
     return true;
   }
+  private bad = new WeakSet<El>();
+  /** An item that cannot be drawn, say from a damaged file, is left out. It must not keep the others from being shown. */
   private paintEl(ctx: CanvasRenderingContext2D, e: El, area: Box, k: number, dx = 0, dy = 0, force = false) {
     if (!force && (this.hidden.has(e.id) || this.lifted.has(e.id))) return;
+    try { this.paintOne(ctx, e, area, k, dx, dy); } catch (err) { ctx.globalAlpha = 1; if (!this.bad.has(e)) { this.bad.add(e); console.error('This item could not be drawn:', e.id, err); } }
+  }
+  private paintOne(ctx: CanvasRenderingContext2D, e: El, area: Box, k: number, dx: number, dy: number) {
     const s = k * this.dpr, z = e.type === 'diagram' ? (e.k ?? 1) : 1;
     place(ctx, e, (e.x + dx - area.x) * s, (e.y + dy - area.y) * s, s * z);
     ctx.globalAlpha = e.opacity ?? 1;
-    let ops = pictureOf(e, this.theme);
+    const ed = this.editing;
+    let ops = ed?.what === 'cell' && ed.id === e.id && e.type === 'table' ? tableOps(e, this.theme, [ed.r, ed.c]) : pictureOf(e, this.theme);
     if (this.editing?.id === e.id && this.editing.what === 'text' && !isFormula(e)) ops = ops.filter((o) => o.k !== 1);
-    paint(ctx, ops, s * z, e.type === 'diagram' || (e.type === 'code' && !e.rot) ? { x: (area.x - e.x - dx) / z, y: (area.y - e.y - dy) / z, w: area.w / z, h: area.h / z } : undefined);
+    paint(ctx, ops, s * z, e.type === 'diagram' || ((e.type === 'code' || e.type === 'table') && !e.rot) ? { x: (area.x - e.x - dx) / z, y: (area.y - e.y - dy) / z, w: area.w / z, h: area.h / z } : undefined);
     ctx.globalAlpha = 1;
   }
   private patch() {
@@ -239,7 +265,7 @@ export class Engine {
       this.view = { k, x: ax + (bx - ax) * e - this.W / 2 / k, y: ay + (by - ay) * e - this.H / 2 / k };
       this.movedAt = t0;
       if (t >= 1) { this.view = a.to; this.anim = null; }
-      this.notify();
+      this.moved();
     }
     const busy = t0 - this.movedAt < 90;
     if (this.job && (this.stale || this.dirty.length)) { this.spare ??= this.job.c; this.job = null; this.stale = true; }
@@ -335,7 +361,7 @@ export class Engine {
       });
     }
     // Text that is being written gets this frame and no second one; other fields bring their own.
-    if (this.sel.size && !(d?.t === 'create') && !(d?.t === 'pen') && (!this.editing || this.editing.what === 'text')) {
+    if (this.sel.size && !(d?.t === 'create') && !(d?.t === 'pen') && (!this.editing || this.editing.what === 'text' || this.editing.what === 'cell')) {
       let box: Box | null = null, rot = 0;
       const many = this.sel.size > 1;
       let drawn = 0;
@@ -359,10 +385,12 @@ export class Engine {
           if (many) c.setLineDash([5 * px, 4 * px]);
           c.strokeRect(b.x - g, b.y - g, b.w + 2 * g, b.h + 2 * g);
           c.setLineDash([]);
+          const cell = !this.editing && one?.type === 'table' && this.cell;
+          if (cell) { const { xs, ys } = gridOf(one), [r, k] = cell; c.lineWidth = 2 * px; c.strokeRect(b.x + xs[k], b.y + ys[r], xs[k + 1] - xs[k], ys[r + 1] - ys[r]); }
           if (d?.t === 'move' || this.editing) return;
           const list = this.handles(b, one), up = list.find((h) => h.h === 'turn');
           if (up) { c.lineWidth = px; c.beginPath(); c.moveTo(up.p[0], this.low ? b.y + b.h + g : b.y - g); c.lineTo(up.p[0], up.p[1]); c.stroke(); }
-          for (const h of list) this.knob(c, h.p[0], h.p[1], px, h.h === 'turn');
+          for (const h of list) this.knob(c, h.p[0], h.p[1], px, h.h === 'turn', h.h === 'row' || h.h === 'col');
         });
       }
       if (one?.type === 'diagram' && this.node) {
@@ -372,6 +400,7 @@ export class Engine {
     }
     if (d?.t === 'marquee') { const b = norm(d.x, d.y, d.to[0], d.to[1]); c.globalAlpha = 0.1; c.fillRect(b.x, b.y, b.w, b.h); c.globalAlpha = 1; c.lineWidth = px; c.strokeRect(b.x, b.y, b.w, b.h); }
     if (d?.t === 'turn' && d.by) this.tag(c, `${((d.base + d.by) % 360 + 360) % 360}°`);
+    if (d?.t === 'create' && d.el.type === 'table' && d.el.w > 6) this.tag(c, `${d.el.cols.length} × ${d.el.cells.length}`);
     if (this.guides.length) { c.strokeStyle = '#C74A8A'; c.lineWidth = px; c.beginPath(); for (const [a, b] of this.guides) { c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); } c.stroke(); }
   }
   /** A small label next to the pointer. */
@@ -385,8 +414,13 @@ export class Engine {
     c.fillStyle = PAPER[this.theme]; c.fillText(s, x + 14 + w / 2, y + 25.5);
     c.restore();
   }
-  private knob(c: CanvasRenderingContext2D, x: number, y: number, px: number, round = false) {
+  private knob(c: CanvasRenderingContext2D, x: number, y: number, px: number, round = false, plus = false) {
     const accent = c.strokeStyle;
+    if (plus) { // adds a row or a column
+      c.beginPath(); c.arc(x, y, 8 * px, 0, 7); c.fill();
+      c.strokeStyle = PAPER[this.theme]; c.lineWidth = 1.6 * px; c.beginPath(); c.moveTo(x - 4 * px, y); c.lineTo(x + 4 * px, y); c.moveTo(x, y - 4 * px); c.lineTo(x, y + 4 * px); c.stroke(); c.strokeStyle = accent;
+      return;
+    }
     c.fillStyle = this.theme === 'light' ? '#fff' : PAPER.dark; c.lineWidth = 1.5 * px;
     c.beginPath();
     if (round) c.arc(x, y, 4.5 * px, 0, 7); else c.roundRect(x - 4 * px, y - 4 * px, 8 * px, 8 * px, 2 * px);
@@ -424,7 +458,8 @@ export class Engine {
     if (one?.type === 'code') return up;
     const corners: { h: Handle; p: Pt }[] = [{ h: 'nw', p: [x0, y0] }, { h: 'ne', p: [x1, y0] }, { h: 'se', p: [x1, y1] }, { h: 'sw', p: [x0, y1] }, ...up];
     if (!one || one.type === 'diagram' || one.type === 'icon' || one.type === 'image' || one.type === 'draw' || one.type === 'text') return corners;
-    const small = 40 / this.view.k;
+    const small = 40 / this.view.k, out = 21 / this.view.k;
+    if (one.type === 'table') corners.push({ h: 'col', p: [x1 + out, my] }, { h: 'row', p: [mx - (this.low ? 26 / this.view.k : 0), y1 + out] });
     return corners.concat(b.w > small ? [{ h: 'n', p: [mx, y0] }, { h: 's', p: [mx, y1] }] : [], b.h > small ? [{ h: 'w', p: [x0, my] }, { h: 'e', p: [x1, my] }] : []);
   }
   private lineHandles(l: LineEl): { h: Handle; p: Pt }[] {
@@ -434,11 +469,53 @@ export class Engine {
     return out;
   }
 
+  // ------------------------------------------------------------ tables
+  /** The one selected table, if that is all there is. */
+  get table(): TableEl | null { const e = this.sel.size === 1 ? this.scene.get([...this.sel][0]) : undefined; return e?.type === 'table' ? e : null; }
+  /** The row and column picked in it. */
+  get cell(): [number, number] | null { const t = this.table, p = this.picked; return t && p?.id === t.id && t.cells[p.r]?.[p.c] !== undefined ? [p.r, p.c] : null; }
+  pickCell(at: [number, number] | null) { const t = this.table; this.picked = t && at && { id: t.id, r: Math.max(0, Math.min(t.cells.length - 1, at[0])), c: Math.max(0, Math.min(t.cols.length - 1, at[1])) }; this.invalidate(); this.notify(); }
+  private cellUnder(t: TableEl, x: number, y: number): [number, number] { const [px, py] = turn([x, y], middle(t), -(t.rot ?? 0)); return cellAt(t, px - t.x, py - t.y); }
+  /** The line between two rows or columns of the selected table, which can be dragged. */
+  private borderAt(x: number, y: number, r: number): { axis: 'row' | 'col'; at: number } | null {
+    const t = this.table;
+    if (!t || t.locked || this.scene.readonly) return null;
+    const [px, py] = turn([x, y], middle(t), -(t.rot ?? 0)), { xs, ys, w, h } = gridOf(t), u = px - t.x, v = py - t.y, near = (l: number[], q: number) => { for (let i = 1; i < l.length - 1; i++) if (Math.abs(l[i] - q) <= Math.min(r, (l[i + 1] - l[i]) / 4, (l[i] - l[i - 1]) / 4)) return i - 1; return -1; };
+    if (u < 0 || v < 0 || u > w || v > h) return null;
+    const col = near(xs, u), row = near(ys, v);
+    return col >= 0 ? { axis: 'col', at: col } : row >= 0 ? { axis: 'row', at: row } : null;
+  }
+  /** Changes the selected table, and goes to another cell of it. */
+  reshape(fn: (t: TableEl) => TableEl, to?: [number, number] | null) { if (to !== undefined && this.editing) this.stopEditing(); const t = this.table; if (!t || t.locked) return; const n = fn(t); if (n !== t) this.scene.change(new Map([[t.id, n]])); if (to !== undefined) this.pickCell(to); }
+  write(r: number, c: number, s: string) { const t = this.table; if (t) this.scene.change(new Map([[t.id, setCell(t, r, c, s)]]), { merge: `edit${t.id}:${r}:${c}` }); }
+  /** Copied cells go in from the picked one on. */
+  fill(cells: string[][]) { const at = this.cell; if (at) this.reshape((t) => putCells(t, ...at, cells)); }
+  editCell(r: number, c: number, typed?: string) {
+    const t = this.table;
+    if (!t || t.locked || this.scene.readonly) return;
+    this.edit({ id: t.id, what: 'cell', r, c, ...(typed !== undefined ? { typed: true } : {}) });
+    if (typed !== undefined) this.write(r, c, typed);
+  }
+  /** Goes on writing in the next cell, with a new row after the last one. */
+  nextCell(dir: 1 | -1) {
+    const ed = this.editing, t = this.table;
+    if (ed?.what !== 'cell' || !t) return;
+    const n = t.cols.length, i = ed.r * n + ed.c + dir;
+    if (i < 0) return;
+    if (i >= n * t.cells.length) this.reshape((x) => addRow(x, x.cells.length));
+    this.editCell(Math.floor(i / n), i % n);
+  }
+  private manner(x: number, y: number): Manner { const s = this.style; return { id: uid(), x, y, z: this.scene.topZ(), color: s.color, look: s.table, face: s.face, fs: 16 }; }
+  addTable(cells?: string[][]) {
+    const m = this.manner(0, 0), t = cells ? tableOf(m, cells) : newTable(m), [x, y] = this.spot(t.w, t.h);
+    this.add({ ...t, x, y }, { edit: !cells });
+  }
+
   // ------------------------------------------------------------ view
   toWorld(sx: number, sy: number): Pt { return [this.view.x + sx / this.view.k, this.view.y + sy / this.view.k]; }
   toScreen(x: number, y: number): Pt { return [(x - this.view.x) * this.view.k, (y - this.view.y) * this.view.k]; }
   size() { return { w: this.W, h: this.H }; }
-  setView(v: View) { this.view = { x: v.x, y: v.y, k: clampK(v.k) }; this.anim = null; this.movedAt = now(); this.invalidate(); setTimeout(() => this.invalidate(), 110); this.notify(); }
+  setView(v: View) { this.view = { x: v.x, y: v.y, k: clampK(v.k) }; this.anim = null; this.movedAt = now(); this.invalidate(); setTimeout(() => this.invalidate(), 110); this.moved(); }
   zoomAt(k: number, sx = this.W / 2, sy = this.H / 2) { k = clampK(k); const [wx, wy] = this.toWorld(sx, sy); this.setView({ k, x: wx - sx / k, y: wy - sy / k }); }
   fly(b: Box | null, o: { max?: number; pad?: number; ms?: number } = {}) {
     if (!b) return;
@@ -457,7 +534,7 @@ export class Engine {
   setTool(t: Tool) { this.tool = t; this.hover = null; if (t !== 'select') { this.sel.clear(); this.node = null; } this.cursor(); this.invalidate(); this.notify(); }
   /** Everything done to a formula while its box is open is one step back. */
   hold: object = {};
-  edit(e: Editing) { if (e?.id !== this.editing?.id) { this.finish(); this.hold = {}; } this.editing = e; if (e) this.sel = new Set([e.id]); this.repaintEl(e?.id); this.notify(); }
+  edit(e: Editing) { if (e?.id !== this.editing?.id) { this.finish(); this.hold = {}; } this.editing = e; if (e) this.sel = new Set([e.id]); if (e?.what === 'cell') this.picked = { id: e.id, r: e.r, c: e.c }; this.repaintEl(e?.id); this.notify(); }
   stopEditing() { this.finish(); this.notify(); this.focus(); }
   /** Text left empty goes away again, and a figure needs a name. */
   private finish() {
@@ -489,6 +566,8 @@ export class Engine {
       if (x < e.x - t || y < e.y - t - (e.type === 'figure' ? 26 : 0) || x > Math.max(e.x + e.w, e.type === 'figure' ? e.x + 200 : 0) + t || y > e.y + e.h + t) {
         if (e.type !== 'line' || !e.label) continue;
       }
+      const inBox = x >= e.x && y >= e.y && x <= e.x + e.w && y <= e.y + e.h;
+      if (this.bad.has(e)) { if (inBox) return e; continue; } // not drawn, but it can still be taken away
       if (e.type === 'line') {
         if (o.bind) continue;
         if (distToLine(linePts(e), x, y) < t + e.sw) return e;
@@ -500,7 +579,6 @@ export class Engine {
         if (nearStroke(e.pts, x - e.x, y - e.y, t + e.sw)) return e;
         continue;
       }
-      const inBox = x >= e.x && y >= e.y && x <= e.x + e.w && y <= e.y + e.h;
       if (e.type === 'figure') {
         if (o.bind) continue;
         const name = y < e.y && y > e.y - 24 && x > e.x - t && x < e.x + sizeText(e.name, 'sans', 13, Infinity, true).w + 10;
@@ -535,6 +613,7 @@ export class Engine {
   private down(e: PointerEvent) {
     if (e.target !== this.root) return;
     this.root!.focus({ preventScroll: true });
+    const wrote = this.editing?.what === 'cell' ? this.editing.id : null;
     if (this.editing) this.stopEditing();
     const [x, y, sx, sy] = this.at(e);
     this.pointer = [x, y];
@@ -547,13 +626,13 @@ export class Engine {
     if (e.button !== 0) return;
     if (this.scene.readonly) { this.drag = { t: 'pan', sx, sy, v: this.view }; return; }
     switch (this.tool) {
-      case 'select': return this.downSelect(e, x, y, sx, sy);
+      case 'select': return this.downSelect(e, x, y, sx, sy, wrote);
       case 'pen': this.drag = { t: 'pen', id: uid(), pts: [x, y, e.pressure || 0.5], color: this.style.pen, sw: this.style.penSw, at: 0, done: [] }; break;
       case 'eraser': this.drag = { t: 'erase', hit: new Set() }; this.erase(x, y); break;
       case 'arrow': case 'line': {
         // A line is only a line: it goes exactly where it is drawn. An arrow holds on to what it points at.
         const from = this.tool === 'arrow' && !e.ctrlKey ? this.anchorAt(x, y) : undefined;
-        this.drag = { t: 'create', x, y, from, el: { id: uid(), type: 'line', x, y, w: 0, h: 0, z: this.scene.topZ(), a: [x, y], b: [x, y], route: 'straight', h1: 'none', h2: this.tool === 'arrow' ? this.style.h2 : 'none', color: 'ink', sw: this.style.sw || 1.5, dash: this.style.dash } };
+        this.drag = { t: 'create', x, y, from, el: { id: uid(), type: 'line', x, y, w: 0, h: 0, z: this.scene.topZ(), a: [x, y], b: [x, y], route: 'straight', h1: 'none', h2: this.tool === 'arrow' ? this.style.h2 : 'none', color: 'ink', sw: this.style.sw || 1.5, dash: this.style.dash, face: this.style.face } };
         break;
       }
       case 'text': case 'math': { this.addText(x, y, this.tool === 'math'); return; }
@@ -564,6 +643,7 @@ export class Engine {
   private fresh(t: Exclude<Tool, 'select' | 'hand' | 'text' | 'math' | 'pen' | 'eraser' | 'arrow' | 'line'>, x: number, y: number): El {
     const b = { id: uid(), x, y, w: 0, h: 0, z: this.scene.topZ() }, s = this.style;
     if (t === 'note') return { ...b, type: 'note', color: s.note, text: '' };
+    if (t === 'table') return { ...newTable(this.manner(x, y)), w: 0, h: 0 };
     if (t === 'figure') { let n = 1; for (const e of this.scene.els.values()) if (e.type === 'figure') n++; return { ...b, type: 'figure', name: `Figure ${n}`, z: this.scene.bottomZ() }; }
     return { ...b, type: 'shape', shape: t as ShapeKind, color: s.color, fill: s.fill, sw: s.sw, dash: s.dash, face: s.face };
   }
@@ -586,10 +666,11 @@ export class Engine {
   }
   /** Where something is in the window. */
   inWindow(b: Box): DOMRect | null { if (!this.root) return null; const r = this.root.getBoundingClientRect(), [x, y] = this.toScreen(b.x, b.y); return new DOMRect(r.left + x, r.top + y, b.w * this.view.k, b.h * this.view.k); }
-  private downSelect(e: PointerEvent, x: number, y: number, sx: number, sy: number) {
+  private downSelect(e: PointerEvent, x: number, y: number, sx: number, sy: number, wrote: string | null) {
     const add = e.shiftKey, r = 9 / this.view.k;
     const h = this.handleAt(x, y, r)?.h;
     if (h) {
+      if (h === 'row' || h === 'col') { this.reshape((t) => (h === 'row' ? addRow(t, t.cells.length) : addCol(t, t.cols.length))); return; }
       if (h === 'a' || h === 'b' || h === 'bend') { this.drag = { t: 'end', h, id: [...this.sel][0] }; return; }
       const ids = new Set([...this.sel].filter((i) => !this.scene.get(i)?.locked)), from = new Map([...ids].map((i) => [i, this.scene.get(i)!]));
       const one = from.size === 1 ? [...from.values()][0] : null, box: Box = one ? { x: one.x, y: one.y, w: one.w, h: one.h } : this.scene.bounds(ids)!, c = middle(box);
@@ -605,6 +686,8 @@ export class Engine {
       }
       return;
     }
+    const border = add ? null : this.borderAt(x, y, 5 / this.view.k);
+    if (border) { this.drag = { t: 'grid', x, y, from: this.table!, ...border }; return; }
     const el = this.hit(x, y);
     if (el && (e.ctrlKey || e.metaKey) && el.link) { this.onLink(el.link); return; }
     if (!el) {
@@ -615,7 +698,8 @@ export class Engine {
     }
     const was = this.sel.has(el.id);
     if (!was) this.select(add ? [...this.sel, el.id] : [el.id]);
-    this.drag = { t: 'press', x, y, sx, sy, id: el.id, add, was, node: was && this.sel.size === 1 && el.type === 'diagram' && !el.locked ? this.nodeAt(el, x, y) : null };
+    if (!was) this.picked = null;
+    this.drag = { t: 'press', x, y, sx, sy, id: el.id, add, was, node: was && this.sel.size === 1 && el.type === 'diagram' && !el.locked ? this.nodeAt(el, x, y) : null, cell: was && this.sel.size === 1 && el.type === 'table' && !el.locked ? this.cellUnder(el, x, y) : null, write: wrote === el.id };
   }
   private move(e: PointerEvent): void {
     if (this.touches.has(e.pointerId)) {
@@ -659,6 +743,11 @@ export class Engine {
         const z = el.k ?? 1;
         const moved = { ...el.moved, [d.node]: [Math.round(d.base[0] + (x - d.x) / z), Math.round(d.base[1] + (y - d.y) / z)] as [number, number] };
         this.scene.change(new Map([[el.id, this.anchored(el, { ...el, moved })]]), { merge: `node${d.id}` });
+        break;
+      }
+      case 'grid': {
+        const [ux, uy] = turn([x - d.x, y - d.y], [0, 0], -(d.from.rot ?? 0)), { xs, ys } = gridOf(d.from), i = d.at, now = this.scene.get(d.from.id);
+        if (now?.type === 'table') { const n = d.axis === 'col' ? setCol(d.from, i, xs[i + 1] - xs[i] + ux) : setRow(d.from, i, ys[i + 1] - ys[i] + uy); this.scene.change(new Map([[now.id, { ...now, cols: n.cols, rows: n.rows }]]), { hold: d }); }
         break;
       }
       case 'marquee': {
@@ -714,7 +803,9 @@ export class Engine {
     if (this.tool === 'arrow') { const h = this.hit(x, y, { bind: true })?.id ?? null; if (h !== this.hover) { this.hover = h; this.invalidate(); } return; }
     if (this.tool !== 'select' || this.space) return;
     const h = this.handleAt(x, y, 8 / this.view.k);
-    if (h) { const side = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'].indexOf(h.h); return this.cursor(side < 0 ? 'grab' : `${['ns', 'nesw', 'ew', 'nwse'][(side + Math.round(h.rot / 45)) % 4]}-resize`); }
+    if (h) { const side = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'].indexOf(h.h); return this.cursor(h.h === 'row' || h.h === 'col' ? 'pointer' : side < 0 ? 'grab' : `${['ns', 'nesw', 'ew', 'nwse'][(side + Math.round(h.rot / 45)) % 4]}-resize`); }
+    const b = this.borderAt(x, y, 5 / this.view.k);
+    if (b) return this.cursor((Math.round((this.table!.rot ?? 0) / 90) % 2 ? b.axis === 'row' : b.axis === 'col') ? 'col-resize' : 'row-resize');
     this.cursor(this.hit(x, y) ? 'move' : undefined);
   }
   private startMove(x: number, y: number, copy: boolean) {
@@ -792,6 +883,7 @@ export class Engine {
     let w = x - d.x, h = y - d.y;
     if (e.shiftKey) { const m = Math.max(Math.abs(w), Math.abs(h)); w = Math.sign(w || 1) * m; h = Math.sign(h || 1) * m; }
     d.el = { ...d.el, ...(e.altKey ? norm(d.x - w, d.y - h, d.x + w, d.y + h) : norm(d.x, d.y, d.x + w, d.y + h)) } as El;
+    if (d.el.type === 'table') d.el = tableFor(d.el, d.el.w, d.el.h);
   }
   private over(e: El, x: number, y: number): boolean { const [px, py] = turn([x, y], middle(e), -(e.rot ?? 0)); return px >= e.x && py >= e.y && px <= e.x + e.w && py <= e.y + e.h; }
   private turnedBy(d: Extract<Drag, { t: 'turn' }>): Changes {
@@ -809,11 +901,11 @@ export class Engine {
     const b = d.box, one = d.ids.size === 1 ? [...d.from.values()][0] : null, rot = one?.rot ?? 0;
     if (rot) [x, y] = turn([x, y], middle(b), -rot); // sizes are worked out in the item's own upright box
     let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
-    const h = d.h as string;
-    if (h.includes('w')) x0 = Math.min(x, x1 - 8);
-    if (h.includes('e')) x1 = Math.max(x, x0 + 8);
-    if (h.includes('n')) y0 = Math.min(y, y1 - 8);
-    if (h.includes('s')) y1 = Math.max(y, y0 + 8);
+    const h = d.h as string, [lw, lh] = one?.type === 'table' ? leastOf(one) : [8, 8];
+    if (h.includes('w')) x0 = Math.min(x, x1 - lw);
+    if (h.includes('e')) x1 = Math.max(x, x0 + lw);
+    if (h.includes('n')) y0 = Math.min(y, y1 - lh);
+    if (h.includes('s')) y1 = Math.max(y, y0 + lh);
     const keep = shift || !one || one.type === 'image' || one.type === 'icon' || one.type === 'diagram' || one.type === 'draw' || one.type === 'text';
     if (keep && h.length === 2 && b.w && b.h) {
       const s = Math.max((x1 - x0) / b.w, (y1 - y0) / b.h);
@@ -835,6 +927,7 @@ export class Engine {
       if (n.type === 'line' && e.type === 'line') { n.a = [fx(e.a[0]), fy(e.a[1])]; n.b = [fx(e.b[0]), fy(e.b[1])]; if (e.bend) n.bend = [fx(e.bend[0]), fy(e.bend[1])]; }
       else if (n.type === 'draw' && e.type === 'draw') n = { ...n, pts: e.pts.map((v, i) => (i % 3 === 0 ? v * kx : i % 3 === 1 ? v * ky : v)) };
       else if (n.type === 'text' && e.type === 'text') { if (one && !e.tex) n = { ...n, auto: false, h: e.h, y: e.y }; else n = { ...n, fs: Math.max(6, Math.round((e.fs ?? 20) * ky * 100) / 100) }; }
+      else if (n.type === 'table' && e.type === 'table') n = { ...n, ...stretch(e, kx, ky) };
       else if (n.type === 'diagram') n.k = +(((e as DiagramEl).k ?? 1) * kx).toFixed(4);
       if (rot) { const [cx, cy] = turn(middle(n), middle(b), rot); n = { ...n, x: cx - n.w / 2, y: cy - n.h / 2 }; } // the opposite side stays put
       c.set(id, n);
@@ -872,6 +965,7 @@ export class Engine {
         if (d.add && d.was) { const gone = this.scene.expand([d.id]); this.sel = new Set([...this.sel].filter((i) => !gone.has(i))); this.node = null; }
         else if (d.was && this.sel.size > 1 && !d.add) this.select([d.id]);
         else if (el?.type === 'diagram') this.node = d.node;
+        else if (d.cell && !d.add) { if (d.write) this.editCell(...d.cell); else this.pickCell(d.cell); }
         this.notify();
         break;
       }
@@ -890,11 +984,13 @@ export class Engine {
       case 'create': {
         let el = d.el;
         if (el.type === 'line') { if (Math.hypot(el.b[0] - el.a[0], el.b[1] - el.a[1]) < 6 / this.view.k) { this.setTool('select'); break; } }
+        else if (el.type === 'table') { if (Math.hypot(x - d.x, y - d.y) < 6 / this.view.k) { const t = newTable(this.manner(0, 0)); el = { ...t, x: x - t.w / 2, y: y - t.h / 2 }; } }
         else if (el.w < 6 || el.h < 6) { const [w, h] = el.type === 'note' ? [190, 190] : el.type === 'figure' ? [640, 400] : el.type === 'shape' && el.shape === 'diamond' ? [150, 110] : el.type === 'shape' && el.shape === 'ellipse' ? [110, 110] : [150, 80]; el = { ...el, x: x - (el.type === 'figure' ? 0 : w / 2), y: y - (el.type === 'figure' ? 0 : h / 2), w, h }; }
         this.setTool('select');
         this.scene.change(new Map([[el.id, el]]));
         this.select([el.id]);
         if (el.type === 'note') this.edit({ id: el.id, what: 'text' });
+        if (el.type === 'table') this.editCell(0, 0);
         break;
       }
       case 'pen': { const el = this.penEl(d); this.scene.change(new Map([[el.id, el]])); break; }
@@ -907,11 +1003,12 @@ export class Engine {
     if (e.target !== this.root || this.tool !== 'select' || this.scene.readonly) return;
     const [x, y] = this.at(e), el = this.hit(x, y);
     if (!el) { this.addText(x, y); return; }
-    this.openEditor(el);
+    this.openEditor(el, [x, y]);
   }
-  openEditor(el: El) {
+  openEditor(el: El, at?: Pt) {
     if (el.locked || this.scene.readonly) return;
     if (el.type === 'diagram') this.onCode(el.id);
+    else if (el.type === 'table') { this.sel = new Set([el.id]); /* it alone, also when it belongs to a group */ this.editCell(...(at ? this.cellUnder(el, ...at) : this.cell ?? [0, 0])); }
     else if (el.type === 'code') this.edit({ id: el.id, what: 'code' });
     else if (el.type === 'figure') this.edit({ id: el.id, what: 'name' });
     else if (el.type === 'line' || el.type === 'icon') this.edit({ id: el.id, what: 'label' });
@@ -928,6 +1025,7 @@ export class Engine {
     const [x, y] = this.at(e), el = this.hit(x, y, { locked: true });
     if (el && !this.sel.has(el.id)) this.select([el.id]);
     else if (!el) this.select([]);
+    if (el?.type === 'table' && this.table === el && !el.locked) this.pickCell(this.cellUnder(el, x, y));
     this.onMenu(e.clientX, e.clientY);
   }
 
@@ -1045,7 +1143,7 @@ export class Engine {
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.code === 'Space') { this.space = true; this.cursor(); return stop(); }
-    if (k === 'escape') { if (this.drag) this.cancel(); else if (this.tool !== 'select') this.setTool('select'); else if (this.node) { this.node = null; this.invalidate(); this.notify(); } else this.select([]); return stop(); }
+    if (k === 'escape') { if (this.drag) this.cancel(); else if (this.tool !== 'select') this.setTool('select'); else if (this.node) { this.node = null; this.invalidate(); this.notify(); } else if (this.cell) this.pickCell(null); else this.select([]); return stop(); }
     if (mod && k === '0') { this.zoomAt(1); return stop(); }
     if (mod && (k === '=' || k === '+')) { this.zoomAt(this.view.k * 1.25); return stop(); }
     if (mod && k === '-') { this.zoomAt(this.view.k / 1.25); return stop(); }
@@ -1064,6 +1162,14 @@ export class Engine {
       return;
     }
     if (e.altKey) return;
+    // With a cell picked, the keyboard is for the table: it goes to other cells, empties this one, or starts writing in it.
+    const at = this.cell;
+    if (at && !this.table!.locked) {
+      const go: Record<string, Pt> = { arrowleft: [0, -1], arrowright: [0, 1], arrowup: [-1, 0], arrowdown: [1, 0], tab: [0, e.shiftKey ? -1 : 1] };
+      if (go[k]) { this.pickCell([at[0] + go[k][0], at[1] + go[k][1]]); return stop(); }
+      if (k === 'delete' || k === 'backspace') { this.reshape((t) => setCell(t, ...at, '')); return stop(); }
+      if ([...e.key].length === 1) { this.editCell(...at, e.key); return stop(); }
+    }
     if (k === 'delete' || k === 'backspace') { this.remove(); return stop(); }
     if (k === 'enter' && this.sel.size === 1) { this.openEditor(this.selected()[0]); return stop(); }
     if (k === '/') { this.onInsert(); return stop(); }
@@ -1074,7 +1180,7 @@ export class Engine {
     const step = e.shiftKey ? 20 : 2, arrows: Record<string, Pt> = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] };
     if (arrows[k] && this.sel.size) { this.nudge(...arrows[k]); return stop(); }
     if (this.sel.size && (e.code === 'Period' || e.code === 'Comma')) { this.rotate((e.code === 'Period' ? 1 : -1) * (e.shiftKey ? 1 : 15)); return stop(); }
-    const tools: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle', c: 'ellipse', o: 'ellipse', d: 'diamond', a: 'arrow', l: 'line', p: 'pen', t: 'text', m: 'math', n: 'note', f: 'figure', e: 'eraser' };
+    const tools: Record<string, Tool> = { v: 'select', h: 'hand', r: 'rectangle', c: 'ellipse', o: 'ellipse', d: 'diamond', a: 'arrow', l: 'line', p: 'pen', t: 'text', m: 'math', n: 'note', f: 'figure', e: 'eraser', b: 'table' };
     if (tools[k] && !e.shiftKey) { this.setTool(tools[k]); return stop(); }
   }
   /** Turns a flow or architecture diagram into ordinary shapes that can be edited one by one. */
@@ -1088,14 +1194,14 @@ export class Engine {
       const p = model.nodes.get(n.name)!.props, id = uid(), box = { x: ox + n.x * k, y: d.y + n.y * k, w: n.w * k, h: n.h * k };
       ids.set(n.name, id);
       const label = p.label ?? n.name, icon = p.icon && !n.group && d.kind === 'cloud';
-      if (icon) out.push({ ...box, id, z: z++, type: 'icon', icon: p.icon, label, ...(p.color ? { color: p.color } : {}) });
+      if (icon) out.push({ ...box, id, z: z++, type: 'icon', icon: p.icon, label, face, ...(p.color ? { color: p.color } : {}) });
       else out.push({ ...box, id, z: z++, type: 'shape', shape: (p.shape as ShapeKind) ?? (p.type === 'event' ? 'circle' : p.type === 'gateway' ? 'diamond' : 'rectangle'), color: p.color ?? 'ink', fill: n.group ? 'none' : 'soft', sw: 1.4, dash: n.group ? 'dashed' : 'solid', face, fs: 16, text: n.group ? '' : label });
       if (n.group) out.push(fit({ id: uid(), type: 'text', x: box.x + 14, y: box.y + 9, w: 10, h: 10, z: z++, text: label, face, fs: 16, bold: true, auto: true }));
     }
     edges.forEach((e, i) => {
       const m = model.edges[i], a: Pt = [ox + e.pts[0][0] * k, d.y + e.pts[0][1] * k], b: Pt = [ox + e.pts[e.pts.length - 1][0] * k, d.y + e.pts[e.pts.length - 1][1] * k];
       const get = (id: string) => out.find((o) => o.id === id);
-      out.push(routeLine({ id: uid(), type: 'line', x: 0, y: 0, w: 0, h: 0, z: z++, a, b, from: { id: ids.get(e.from)!, fx: 0.5, fy: 0.5 }, to: { id: ids.get(e.to)!, fx: 0.5, fy: 0.5 }, route: (m?.props.connectorStyle as Route) ?? 'elbow', h1: m?.op.startsWith('<') ? 'triangle' : 'none', h2: m?.op.endsWith('>') ? 'triangle' : 'none', color: m?.props.color ?? 'ink', sw: 1.5, dash: m?.op.includes('--') ? 'dashed' : 'solid', ...(m?.label ? { label: m.label } : {}) }, get));
+      out.push(routeLine({ id: uid(), type: 'line', x: 0, y: 0, w: 0, h: 0, z: z++, a, b, from: { id: ids.get(e.from)!, fx: 0.5, fy: 0.5 }, to: { id: ids.get(e.to)!, fx: 0.5, fy: 0.5 }, route: (m?.props.connectorStyle as Route) ?? 'elbow', h1: m?.op.startsWith('<') ? 'triangle' : 'none', h2: m?.op.endsWith('>') ? 'triangle' : 'none', color: m?.props.color ?? 'ink', sw: 1.5, dash: m?.op.includes('--') ? 'dashed' : 'solid', ...(m?.label ? { label: m.label, face } : {}) }, get));
     });
     return out;
   }
